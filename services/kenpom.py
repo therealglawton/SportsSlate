@@ -41,7 +41,7 @@ def fetch_fanmatch(date_kp: str) -> list[dict]:
 
     def fetch_fn():
         try:
-            r = requests.get(KENPOM_API_URL, params=params, headers=headers, timeout=15)
+            r = requests.get(KENPOM_API_URL, params=params, headers=headers, timeout=4)
         except Exception as e:
             # Don't cache exceptions; bubble as 500
             raise HTTPException(status_code=500, detail=f"KenPom request failed: {type(e).__name__}: {e}")

@@ -1,0 +1,100 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { test } = require("node:test");
+
+const ui = fs.readFileSync("static/js/ui.js", "utf8").replace(/\nboot\(\);\s*$/, "");
+
+function loadUi() {
+  const picker = { value: "2025-11-15" };
+  const context = vm.createContext({
+    URLSearchParams,
+    document: {
+      getElementById: (id) => (id === "datePicker" ? picker : null),
+      documentElement: { classList: { toggle() {} } },
+    },
+  });
+  vm.runInContext(ui, context);
+  return context;
+}
+
+test("basketball filters leave football games visible and survive switching sports", () => {
+  const context = loadUi();
+  const counts = vm.runInContext(String.raw`
+    const game = {kp_thrill: null};
+    state.filters.cbb.minThrill = 60;
+    state.predictionsAvailable = true;
+    const results = [];
+    for (const sport of ["cbb", "nfl", "cfb", "cbb"]) {
+      state.sport = sport;
+      results.push(applyFilters([game]).length);
+    }
+    state.predictionsAvailable = false;
+    results.push(applyFilters([game]).length);
+    results.join(",")
+  `, context);
+  assert.equal(counts, "0,1,1,0,1");
+});
+
+test("live updates use one scoreboard request and failures preserve rendered scores", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(String.raw`
+    (async () => {
+      let renders = 0;
+      let status = "";
+      const requests = [];
+      state.sport = "nfl";
+      todayIsoLocal = () => "2025-11-15";
+      setPollingMode = () => {};
+      clearTableForFullLoad = () => {};
+      setScoreStatus = (message) => { status = message; };
+      applySortAndRender = () => { renders++; };
+      fetchScoreData = async (url) => {
+        requests.push(url);
+        if (requests.length === 1) return { games: [{ home_score: 7, status_state: "in" }] };
+        if (requests.length === 2) throw new Error("Feed unavailable");
+        if (requests.length === 3) return { snapshot: { stale: true }, games: [{ home_score: 3 }] };
+        return { games: [{ home_score: 10, status_state: "in" }] };
+      };
+      await loadGames();
+      await loadGames(null, true);
+      const failure = [state.games[0].home_score, renders, status];
+      await loadGames(null, true);
+      const stale = [state.games[0].home_score, renders, status];
+      await loadGames(null, true);
+      return JSON.stringify({ requests, failure, stale, recovered: [state.games[0].home_score, renders, status] });
+    })()
+  `, context);
+  const { requests, failure, stale, recovered } = JSON.parse(result);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every((url) => url.startsWith("/games?")));
+  assert.deepEqual(failure.slice(0, 2), [7, 1]);
+  assert.match(failure[2], /last available scores/);
+  assert.deepEqual(stale, failure);
+  assert.deepEqual(recovered, [10, 2, ""]);
+});
+
+test("a delayed scoreboard response cannot replace another sport", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(String.raw`
+    (async () => {
+      state.sport = "nfl";
+      setPollingMode = () => {};
+      buildConferenceOptions = () => {};
+      clearTableForFullLoad = () => {};
+      applySortAndRender = () => {};
+      let finishNfl;
+      fetchScoreData = (url) => {
+        if (url.endsWith("nfl")) return new Promise((resolve) => { finishNfl = resolve; });
+        return Promise.resolve({ games: [{ home_score: 28 }] });
+      };
+      const old = loadGames();
+      state.sport = "cfb";
+      await loadGames();
+      finishNfl({ games: [{ home_score: 7 }] });
+      await old;
+      return state.games[0].home_score;
+    })()
+  `, context);
+  assert.equal(result, 28);
+});

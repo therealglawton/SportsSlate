@@ -61,6 +61,20 @@ body {
   font-size: 13px;
 }
 
+.score-status {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 13px;
+}
+
+#scoreStatus[hidden] {
+  display: none;
+}
+
 /* Stable updated timer (prevents layout shift) */
 .updatedAgo{
   display: inline-block;
@@ -382,6 +396,208 @@ html.future td.thrill {
 .game-card.live {
   border-left: 6px solid #dc2626;
   background: linear-gradient(to right, rgba(220,38,38,.06), #fff 30%);
+}
+
+.live-slate-heading {
+  margin: 18px 0 0;
+  font-size: 20px;
+}
+
+.live-now-card {
+  min-width: 0;
+  color: var(--text);
+  text-align: left;
+}
+
+.live-now-card:hover {
+  border-color: #9ca3af;
+  filter: none;
+}
+
+.live-now-card:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.live-now-card-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: #475569;
+  font-size: 12px;
+}
+
+.live-now-league {
+  color: #1e3a8a;
+  font-weight: 800;
+}
+
+.live-now-matchup {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.live-now-score {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-now-network {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.football-live-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.football-live-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.football-live-clock {
+  color: #374151;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.football-scoreboard {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+
+.football-scoreboard:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.football-score-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  background: #fff;
+}
+
+.football-scoreboard[href]:hover .football-score-row {
+  background: var(--rowHover);
+}
+
+.football-score-row .cfb-team-with-logo {
+  min-width: 0;
+}
+
+.football-score-row .cfb-team-label {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.football-score {
+  grid-column: 3;
+  min-width: 2ch;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.football-possession {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.football-situation {
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.football-situation-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+
+.football-situation-details strong {
+  font-size: 15px;
+}
+
+.football-field {
+  position: relative;
+  height: 22px;
+  margin-top: 8px;
+  border: 1px solid #166534;
+  border-radius: 4px;
+  background: repeating-linear-gradient(to right, #1b7545 0 10%, #228353 10% 20%);
+}
+
+.football-field::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  border-left: 1px solid #ffffffa6;
+}
+
+.football-field-ball {
+  position: absolute;
+  top: 50%;
+  left: clamp(6px, var(--ball-position), calc(100% - 6px));
+  width: 9px;
+  height: 9px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 1px 4px #052e16;
+  transform: translate(-50%, -50%);
+}
+
+.football-field-labels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 3px;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.football-field-labels span:nth-child(2) { text-align: center; }
+.football-field-labels span:last-child { text-align: right; }
+
+.football-last-play {
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.football-last-play:not(:first-child) {
+  margin-top: 7px;
 }
 
 .game-card.upcoming {
@@ -1069,6 +1285,10 @@ html.future .future-cbb-card .meta-row .network {
     padding: 12px;
     border-radius: 14px;
     gap: 8px;
+  }
+
+  .football-live-card {
+    grid-column: 1 / -1;
   }
 
   .matchup {

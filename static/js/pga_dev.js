@@ -1,13 +1,12 @@
-const dateInput = document.getElementById("dateInput");
-const limitInput = document.getElementById("limitInput");
-const showNotStartedCheckbox = document.getElementById("showNotStarted");
-const loadBtn = document.getElementById("loadBtn");
-const clearBtn = document.getElementById("clearBtn");
-const rowsEl = document.getElementById("rows");
-const eventNameEl = document.getElementById("eventName");
-const eventDetailEl = document.getElementById("eventDetail");
-const roundSelectEl = document.getElementById("roundSelect");
-const errorEl = document.getElementById("error");
+const pgaRows = document.getElementById("rows");
+const pgaName = document.getElementById("eventName");
+const pgaDetail = document.getElementById("eventDetail");
+const pgaRounds = document.getElementById("roundSelect");
+let pgaLeaderboard = [];
+let pgaEventId = null;
+let pgaActiveRound = 1;
+let pgaSelectedRound = null;
+let pgaTimezone = "EDT";
 
 function scoreClass(displayScore) {
   const text = String(displayScore || "").toUpperCase();
@@ -16,64 +15,6 @@ function scoreClass(displayScore) {
   if (text.startsWith("-")) return "score-under";
   return "";
 }
-
-function formatStatus(event) {
-  if (!event || !event.status) return "";
-  const s = event.status;
-  return [s.description, s.detail].filter(Boolean).join(" | ");
-}
-
-function formatDateRange(event) {
-  const start = event?.start_date || "";
-  const end = event?.end_date || "";
-  if (!start && !end) return "";
-
-  const startLabel = start ? new Date(start).toLocaleString() : "";
-  const endLabel = end ? new Date(end).toLocaleString() : "";
-  if (startLabel && endLabel) return `${startLabel} - ${endLabel}`;
-  return startLabel || endLabel;
-}
-
-function populateRoundSelect(eventStatus) {
-  if (!roundSelectEl) return;
-
-  const state = String(eventStatus?.state || "").toLowerCase();
-  const detail = String(eventStatus?.detail || "");
-  const match = detail.match(/round\s+(\d+)/i);
-  const parsedRound = match ? Number(match[1]) : null;
-
-  let begunRound = 0;
-  if (state === "pre") {
-    begunRound = 0;
-  } else if (state === "in") {
-    begunRound = parsedRound || 1;
-  } else if (state === "post") {
-    begunRound = parsedRound || 4;
-  }
-
-  roundSelectEl.innerHTML = "";
-  for (let r = 1; r <= 4; r += 1) {
-    const option = document.createElement("option");
-    option.value = String(r);
-
-    if (r > begunRound) {
-      option.disabled = true;
-      option.textContent = `Round ${r} - Not Started`;
-    } else if (state === "in" && r === begunRound) {
-      option.textContent = detail || `Round ${r} - In Progress`;
-    } else {
-      option.textContent = `Round ${r} - Complete`;
-    }
-
-    roundSelectEl.appendChild(option);
-  }
-
-  const selected = begunRound > 0 ? Math.min(Math.max(begunRound, 1), 4) : 1;
-  roundSelectEl.value = String(selected);
-}
-
-let currentLeaderboard = [];
-let currentTournamentTimezone = "EDT";  // Default
 
 function parseTeeTime(raw, tournamentTz = "EDT") {
   if (!raw || typeof raw !== 'string') return null;
@@ -114,153 +55,138 @@ function parseTeeTime(raw, tournamentTz = "EDT") {
   return null;
 }
 
-function renderRows(leaderboard, selectedRound = 1) {
-  rowsEl.innerHTML = "";
-  if (!Array.isArray(leaderboard) || leaderboard.length === 0) {
-    rowsEl.innerHTML = '<tr><td colspan="6">No data returned.</td></tr>';
-    return;
-  }
 
-  const html = leaderboard.map((row) => {
-    const pos = row.position == null ? "-" : row.position;
-    const player = row.player?.name || "Unknown";
-    const countryFlag = row.player?.country_flag || "";
-    const holes = row.holes_completed == null ? "-" : row.holes_completed;
-    const notStarted = holes === 0;
-    let teeTime = "-";
-    if (row.tee_time) {
-      const parsed = parseTeeTime(row.tee_time, currentTournamentTimezone);
-      if (parsed instanceof Date && !Number.isNaN(parsed.valueOf())) {
-        teeTime = parsed.toLocaleTimeString([], {
-          hour: "numeric",
-          minute: "2-digit",
-          hour12: true,
-        });
-      } else {
-        const rawTimeMatch = row.tee_time.match(/(\d{1,2}):(\d{2})(?::\d{2})?/);
-        if (rawTimeMatch) {
-          const hour = Number(rawTimeMatch[1]);
-          const minute = Number(rawTimeMatch[2]);
-          if (!Number.isNaN(hour) && !Number.isNaN(minute)) {
-            const h12 = ((hour + 11) % 12) + 1;
-            const ampm = hour >= 12 ? "PM" : "AM";
-            teeTime = `${h12}:${minute.toString().padStart(2, "0")} ${ampm}`;
-          } else {
-            teeTime = rawTimeMatch[0];
-          }
-        } else {
-          teeTime = row.tee_time;
-        }
+function pgaTeeTime(raw) {
+  const parsed = parseTeeTime(raw, pgaTimezone);
+  if (parsed && !Number.isNaN(parsed.valueOf())) {
+    return parsed.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  const match = raw?.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!match) return "—";
+  if (match[3]) return match[1] + ":" + match[2] + " " + match[3].toUpperCase();
+  const hour = Number(match[1]);
+  return (hour % 12 || 12) + ":" + match[2] + (hour >= 12 ? " PM" : " AM");
+}
+
+function pgaCell(label, content, className = "") {
+  const cell = document.createElement("td");
+  cell.dataset.label = label;
+  if (className) cell.className = className;
+  cell.append(content);
+  return cell;
+}
+
+function pgaPlayerCell(player = {}) {
+  const content = document.createElement("span");
+  content.className = "player-cell";
+
+  if (player.country_flag) {
+    try {
+      const url = new URL(player.country_flag);
+      if (url.protocol === "https:") {
+        const flag = document.createElement("img");
+        flag.className = "player-flag";
+        flag.src = url.href;
+        flag.alt = player.country || "";
+        flag.loading = "lazy";
+        flag.decoding = "async";
+        content.appendChild(flag);
       }
+    } catch {
+      // The name is still shown when there is no valid flag URL.
     }
-    const toPar = notStarted ? teeTime : (row.score?.display || "-");
-    const roundToPar = ((row.round_to_par || {})[selectedRound] != null)
-      ? row.round_to_par[selectedRound]
-      : "-";
-    const flagHtml = countryFlag
-      ? `<img class="player-flag" src="${countryFlag}" alt="Country flag" loading="lazy" decoding="async" />`
-      : `<span class="player-flag player-flag-placeholder" aria-hidden="true"></span>`;
-
-    return `
-      <tr class="${notStarted ? "not-started" : ""}">
-        <td data-label="Pos">${pos}</td>
-        <td data-label="Player"><span class="player-cell">${flagHtml}<span class="player-name">${player}</span></span></td>
-        <td data-label="To Par" class="${scoreClass(toPar)}">${toPar}</td>
-        <td data-label="Thru">${holes}</td>
-        <td data-label="Today" class="${scoreClass(roundToPar)}">${roundToPar}</td>
-      </tr>
-    `;
-  }).join("");
-
-  rowsEl.innerHTML = html;
+  }
+  const name = document.createElement("span");
+  name.className = "player-name";
+  name.textContent = player.name || "Unknown";
+  content.appendChild(name);
+  return pgaCell("Player", content);
 }
 
-async function loadLeaderboard() {
-  if (errorEl) errorEl.textContent = "";
-  if (loadBtn) {
-    loadBtn.disabled = true;
-    loadBtn.textContent = "Loading...";
+function renderPgaRows() {
+  if (!pgaRows) return;
+  const selected = pgaSelectedRound || pgaActiveRound;
+  const rows = document.createDocumentFragment();
+  for (const golfer of pgaLeaderboard) {
+    const activeRound = selected === pgaActiveRound;
+    const holes = golfer.round_holes?.[selected] ?? (activeRound ? golfer.holes_completed : null);
+    const score = golfer.waiting_to_start ? "—" : (golfer.score?.display || "—");
+    const roundScore = golfer.round_to_par?.[selected] ?? "—";
+    const thru = activeRound && golfer.not_started && golfer.tee_time ? pgaTeeTime(golfer.tee_time) : (holes ?? "—");
+    const row = document.createElement("tr");
+    row.classList.toggle("not-started", Boolean(golfer.waiting_to_start));
+    row.append(
+      pgaCell("Pos", String(golfer.position ?? "—")),
+      pgaPlayerCell(golfer.player),
+      pgaCell("To Par", score, scoreClass(score)),
+      pgaCell("Thru", String(thru)),
+      pgaCell("Round", String(roundScore), scoreClass(roundScore)),
+    );
+    rows.appendChild(row);
   }
 
-  try {
-    const params = new URLSearchParams();
-    const dateValue = dateInput?.value || "";
-    let limitValue = Number(limitInput?.value || 0);
+  if (!pgaLeaderboard.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.textContent = "No leaderboard available.";
+    row.appendChild(cell);
+    rows.appendChild(row);
+  }
+  pgaRows.replaceChildren(rows);
+}
 
-    if (dateValue) {
-      params.set("date", dateValue.replaceAll("-", ""));
-    }
-
-    if (limitValue <= 0) {
-      params.set("limit", "0");
-    } else {
-      limitValue = Math.max(1, Math.min(500, limitValue));
-      params.set("limit", String(limitValue));
-    }
-
-    const url = `/pga/leaderboard?${params.toString()}`;
-    const response = await fetch(url, { cache: "no-store" });
-    if (!response.ok) {
-      throw new Error(`Request failed (${response.status})`);
-    }
-
-    const data = await response.json();
-    const event = data.event || {};
-    const totalCount = data.total_count ?? data.count ?? 0;
-    const shownCount = data.count ?? (data.leaderboard || []).length;
-
-    // Capture tournament timezone for tee time conversion
-    currentTournamentTimezone = event.tournament_timezone || "EDT";
-
-    const showNotStarted = showNotStartedCheckbox ? showNotStartedCheckbox.checked : true;
-    let leaderboard = data.leaderboard || [];
-
-    const allNotStartedCount = leaderboard.filter((row) => (row.holes_completed === 0)).length;
-
-    if (!showNotStarted) {
-      leaderboard = leaderboard.filter((row) => row.holes_completed > 0);
-    }
-
-    if (eventNameEl) eventNameEl.textContent = event.name || "No tournament found";
-    const eventStatus = event.status || {};
-    const fieldText = `Field: ${totalCount} players`;
-    if (eventDetailEl) {
-      eventDetailEl.textContent = fieldText;
-      eventDetailEl.title = fieldText;
-    }
-
-    populateRoundSelect(eventStatus);
-
-    currentLeaderboard = leaderboard;
-    const selectedRound = Number(roundSelectEl?.value || 1);
-    renderRows(currentLeaderboard, selectedRound);
-  } catch (error) {
-    if (errorEl) errorEl.textContent = String(error?.message || error || "Unable to load leaderboard");
-    if (rowsEl) rowsEl.innerHTML = "";
-  } finally {
-    if (loadBtn) {
-      loadBtn.disabled = false;
-      loadBtn.textContent = "Load leaderboard";
-    }
+function resetPgaLeaderboard() {
+  pgaEventId = null;
+  pgaSelectedRound = null;
+  if (pgaName) pgaName.textContent = "Loading leaderboard…";
+  if (pgaDetail) pgaDetail.textContent = "";
+  if (pgaRows) pgaRows.replaceChildren();
+  if (pgaRounds) {
+    pgaRounds.replaceChildren();
+    pgaRounds.disabled = true;
   }
 }
 
-if (loadBtn) {
-  loadBtn.addEventListener("click", loadLeaderboard);
-  // Auto-load on dev page only (when there's a load button)
-  loadLeaderboard();
+function renderPgaLeaderboard(data) {
+  const event = data.event;
+  if (pgaEventId !== (event?.id ?? null)) pgaSelectedRound = null;
+  pgaEventId = event?.id ?? null;
+  pgaActiveRound = Number(event?.active_round) || 1;
+  pgaTimezone = event?.tournament_timezone || "EDT";
+  pgaLeaderboard = data.leaderboard || [];
+  if (pgaName) pgaName.textContent = event?.name || "No tournament found";
+  if (pgaDetail) pgaDetail.textContent = event ? "Field: " + (data.total_count ?? pgaLeaderboard.length) + " players" : "";
+
+  if (pgaRounds) {
+    const state = event?.status?.state;
+    pgaRounds.replaceChildren();
+    for (let round = 1; event && round <= Math.max(4, pgaActiveRound); round++) {
+      const label = round > 4 ? "Playoff" : "Round " + round;
+      const option = new Option(label, String(round));
+      option.disabled = round > pgaActiveRound || (state === "pre" && round > 1);
+      pgaRounds.appendChild(option);
+    }
+    pgaRounds.value = String(pgaSelectedRound || pgaActiveRound);
+    pgaRounds.disabled = !event || state === "pre";
+  }
+  renderPgaRows();
 }
 
-if (roundSelectEl) {
-  roundSelectEl.addEventListener("change", () => {
-    const selectedRound = Number(roundSelectEl.value || 1);
-    renderRows(currentLeaderboard, selectedRound);
-  });
-}
+pgaRounds?.addEventListener("change", () => {
+  pgaSelectedRound = Number(pgaRounds.value) || null;
+  renderPgaRows();
+});
 
-if (clearBtn) {
-  clearBtn.addEventListener("click", () => {
-    if (dateInput) dateInput.value = "";
-    loadLeaderboard();
-  });
+if (pgaRows && !document.getElementById("cardBoard")) {
+  resetPgaLeaderboard();
+  fetch("/pga/leaderboard?limit=0", { cache: "no-store" })
+    .then((response) => {
+      if (!response.ok) throw new Error("Unable to load the leaderboard.");
+      return response.json();
+    })
+    .then(renderPgaLeaderboard)
+    .catch(() => {
+      if (pgaName) pgaName.textContent = "Leaderboard temporarily unavailable.";
+    });
 }

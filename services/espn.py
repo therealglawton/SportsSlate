@@ -1,7 +1,10 @@
 # services/espn.py
+import re
+
 import requests
 from fastapi import HTTPException
 from normalize import matchup_key
+from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
 ESPN_SCOREBOARD_URLS = {
     "cbb": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard",
@@ -19,7 +22,7 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb") -> dict:
         # ESPN group 50 is Men\'s D-I basketball; keep this for CBB only.
         params["groups"] = 50
     try:
-        r = requests.get(url, params=params, timeout=15)
+        r = requests.get(url, params=params, timeout=8)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"ESPN request failed: {type(e).__name__}: {e}")
 
@@ -28,7 +31,20 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb") -> dict:
             status_code=500,
             detail={"source": "espn", "requested_url": r.url, "status_code": r.status_code, "body_preview": r.text[:800]},
         )
-    return r.json()
+    try:
+        return validate_scoreboard(r.json())
+    except requests.exceptions.JSONDecodeError as exc:
+        raise HTTPException(status_code=502, detail="ESPN returned an invalid scoreboard.") from exc
+
+
+def get_scoreboard_snapshot(date_espn: str, sport: str = "cbb") -> Snapshot:
+    ttl = scoreboard_ttl(date_espn)
+    return snapshots.get(
+        ("scoreboard", sport, date_espn),
+        lambda: fetch_scoreboard(date_espn, sport),
+        ttl,
+        max_stale=max(900, ttl * 4),
+    )
 
 def _extract_conference(team: dict) -> dict:
     """
@@ -59,7 +75,69 @@ def _extract_conference(team: dict) -> dict:
         "short": short or "",
     }
 
-def parse_games(scoreboard_json: dict) -> list[dict]:
+def _football_text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> dict:
+    full_down = _football_text(situation.get("downDistanceText"))
+    down_text, _, spot_in_down = full_down.partition(" at ")
+    down_distance = _football_text(situation.get("shortDownDistanceText")) or down_text
+    down = situation.get("down")
+    distance = situation.get("distance")
+    if not down_distance and isinstance(down, int) and 1 <= down <= 4 and isinstance(distance, int) and distance > 0:
+        down_distance = f"{('1st', '2nd', '3rd', '4th')[down - 1]} & {distance}"
+
+    ball_position = _football_text(situation.get("possessionText")) or spot_in_down
+    last_play = situation.get("lastPlay")
+    last_play_text = ""
+    if isinstance(last_play, dict):
+        last_play_text = _football_text(last_play.get("text")) or _football_text(last_play.get("shortText"))
+    possession = situation.get("possession")
+    if isinstance(possession, dict):
+        possession = possession.get("id")
+    _, away_abbr = teams.get("away", ("", ""))
+    _, home_abbr = teams.get("home", ("", ""))
+    possession_side = next(
+        (side for side, (team_id, _) in teams.items() if team_id and team_id == str(possession)),
+        None,
+    )
+
+    # The mini-field runs from the away goal line (0%) to the home goal line (100%).
+    field_percent = None
+    side_and_yards = re.fullmatch(r"(.+?)\s+([0-9]{1,2})", ball_position)
+    if ball_position.casefold() in ("50", "50-yard line", "midfield"):
+        ball_position = "50-yard line"
+        field_percent = 50
+    elif side_and_yards:
+        abbreviation, number = side_and_yards.groups()
+        yards = int(number)
+        if yards <= 50 and abbreviation.casefold() == away_abbr.casefold():
+            field_percent = yards
+        elif yards <= 50 and abbreviation.casefold() == home_abbr.casefold():
+            field_percent = 100 - yards
+    elif not ball_position and down_distance:
+        # ESPN's numeric yard line measures from the home goal line.
+        yard_line = situation.get("yardLine")
+        if isinstance(yard_line, int) and 0 < yard_line < 100:
+            field_percent = 100 - yard_line
+            if yard_line == 50:
+                ball_position = "50-yard line"
+            elif yard_line < 50 and home_abbr:
+                ball_position = f"{home_abbr} {yard_line}"
+            elif yard_line > 50 and away_abbr:
+                ball_position = f"{away_abbr} {100 - yard_line}"
+
+    return {
+        "possession": possession_side,
+        "down_distance": down_distance,
+        "ball_position": ball_position,
+        "field_percent": field_percent,
+        "away_abbr": away_abbr,
+        "home_abbr": home_abbr,
+        "last_play": last_play_text,
+    }
+
+def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
     events = scoreboard_json.get("events", []) or []
     games = []
 
@@ -77,6 +155,7 @@ def parse_games(scoreboard_json: dict) -> list[dict]:
         away_team_id = ""
         home_logo = ""
         away_logo = ""
+        football_teams = {}
 
         for c in comp.get("competitors", []) or []:
             team = (c.get("team") or {})
@@ -92,6 +171,9 @@ def parse_games(scoreboard_json: dict) -> list[dict]:
             # team ids are useful later (mapping, logos, etc.)
             tid = team.get("id")
             tid = str(tid) if tid else ""
+            side = c.get("homeAway")
+            if football and side in ("home", "away"):
+                football_teams[side] = (tid, _football_text(team.get("abbreviation")))
 
             score_raw = c.get("score")
             try:
@@ -101,13 +183,13 @@ def parse_games(scoreboard_json: dict) -> list[dict]:
 
             conf = _extract_conference(team)
 
-            if c.get("homeAway") == "home":
+            if side == "home":
                 home = name
                 home_team_id = tid
                 home_logo = logo
                 home_score = score
                 home_conf = conf
-            elif c.get("homeAway") == "away":
+            elif side == "away":
                 away = name
                 away_team_id = tid
                 away_logo = logo
@@ -144,7 +226,7 @@ def parse_games(scoreboard_json: dict) -> list[dict]:
         if is_tba:
             start_utc = None
 
-        games.append({
+        game = {
             "event_id": ev.get("id"),
 
             "away": away,
@@ -168,7 +250,12 @@ def parse_games(scoreboard_json: dict) -> list[dict]:
             "period": status.get("period"),
             "away_score": away_score,
             "home_score": home_score,
-        })
+        }
+        situation = comp.get("situation")
+        at_halftime = stype.get("name") == "STATUS_HALFTIME" or _football_text(status_detail).casefold() == "halftime"
+        if football and stype.get("state") == "in" and isinstance(situation, dict) and situation and not at_halftime:
+            game["football_live"] = _football_situation(situation, football_teams)
+        games.append(game)
 
     return games
 
@@ -182,7 +269,7 @@ def espn_game_url(event_id: str | None, sport: str = "cbb") -> str:
     return f"https://www.espn.com/mens-college-basketball/game?gameId={event_id}"
 
 def urls_by_event_id(date_espn: str, sport: str = "cbb") -> dict[str, str]:
-    data = fetch_scoreboard(date_espn, sport)
+    data = get_scoreboard_snapshot(date_espn, sport).data
     out: dict[str, str] = {}
     for ev in (data.get("events") or []):
         event_id = ev.get("id")

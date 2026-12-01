@@ -1,13 +1,18 @@
 # services/build.py
 import json
+import logging
+import sqlite3
 from functools import lru_cache
 from pathlib import Path
 
 from fastapi import HTTPException
 from normalize import matchup_key, normalize_team
 from utils.dates import kp_date, is_future_yyyymmdd_eastern
-from services.espn import fetch_scoreboard, parse_games
+from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
 from services.kenpom import fetch_fanmatch
+from services.snapshots import snapshots
+
+logger = logging.getLogger(__name__)
 
 
 def _kp_by_key(kp_rows: list[dict]) -> dict[str, dict]:
@@ -118,191 +123,65 @@ def _attach_conf_fields(out_game: dict, e: dict) -> dict:
     return out_game
 
 
-# ----------------------------
-# Builders
-# ----------------------------
-def espn_only_games(date_espn: str, sport: str = "cbb", *, future: bool = False) -> dict:
-    espn_games = parse_games(fetch_scoreboard(date_espn, sport))
-    games = []
-    for e in espn_games:
-        g = {
-            "key": e.get("key"),
-            "event_id": e.get("event_id"),
-            "away": e.get("away"),
-            "home": e.get("home"),
-            "away_logo": e.get("away_logo"),
-            "home_logo": e.get("home_logo"),
-            "start_utc": e.get("start_utc"),
-            "network": e.get("network"),
-
-            # live fields still included (UI-safe)
-            "status_state": e.get("status_state"),
-            "status_detail": e.get("status_detail"),
-            "clock": e.get("clock"),
-            "period": e.get("period"),
-            "away_score": e.get("away_score"),
-            "home_score": e.get("home_score"),
-
-            # KP fields empty
-            "kp_found": False,
-            "kp_game_id": None,
-            "kp_home_pred": None,
-            "kp_away_pred": None,
-            "kp_home_wp": None,
-            "kp_thrill": None,
-            "kp_pred_tempo": None,
-            "kp_home_rank": None,
-            "kp_away_rank": None,
-        }
-
-        _attach_conf_fields(g, e)
-        games.append(g)
-
-    result = {
-        "date_espn": date_espn,
-        "date_kp": kp_date(date_espn),
-        "count": len(games),
-        "games": games,
-    }
-    if future:
-        result["mode"] = "future"
-        if sport == "cbb":
-            result["warning"] = "Future date: KenPom data is not available until game day."
-
-    return result
-
-
-def merge_strict(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
-    espn_games = parse_games(fetch_scoreboard(date_espn, sport))
-    kp_rows = fetch_fanmatch(date_kp)
-    kp_by_key = _kp_by_key(kp_rows)
-    kp_by_teamset = _kp_by_teamset(kp_rows)
-
-    merged = []
-    missing = []
-    for e in espn_games:
-        kp, flipped = _find_kp_match_for_espn_game(e, kp_by_key, kp_by_teamset)
-        if not kp:
-            missing.append(e)
-            continue
-
-        g = {
-            "key": e["key"],
-            "event_id": e["event_id"],
-            "away": e["away"],
-            "home": e["home"],
-            "away_logo": e.get("away_logo"),
-            "home_logo": e.get("home_logo"),
-            "start_utc": e["start_utc"],
-            "network": e["network"],
-
-            "status_state": e.get("status_state"),
-            "status_detail": e.get("status_detail"),
-            "clock": e.get("clock"),
-            "period": e.get("period"),
-            "away_score": e.get("away_score"),
-            "home_score": e.get("home_score"),
-
-            "kp_found": True,
-            "kp_game_id": kp.get("GameID"),
-            "kp_home_pred": kp.get("VisitorPred") if flipped else kp.get("HomePred"),
-            "kp_away_pred": kp.get("HomePred") if flipped else kp.get("VisitorPred"),
-            "kp_home_wp": (100 - kp.get("HomeWP")) if (flipped and kp.get("HomeWP") is not None) else kp.get("HomeWP"),
-            "kp_thrill": kp.get("ThrillScore"),
-            "kp_pred_tempo": kp.get("PredTempo"),
-            "kp_home_rank": kp.get("VisitorRank") if flipped else kp.get("HomeRank"),
-            "kp_away_rank": kp.get("HomeRank") if flipped else kp.get("VisitorRank"),
-        }
-
-        _attach_conf_fields(g, e)
-        merged.append(g)
-
-    if missing:
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "error": "Merge missing KenPom for some ESPN games",
-                "missing_count": len(missing),
-                "missing_sample": missing[:10],
-            },
-        )
-
-    return {"date_espn": date_espn, "date_kp": kp_date(date_kp), "count": len(merged), "games": merged}
-
-
-def merge_lenient(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
-    espn_games = parse_games(fetch_scoreboard(date_espn, sport))
-    kp_rows = fetch_fanmatch(date_kp)
-    kp_by_key = _kp_by_key(kp_rows)
-    kp_by_teamset = _kp_by_teamset(kp_rows)
-
-    merged = []
-    for e in espn_games:
-        kp, flipped = _find_kp_match_for_espn_game(e, kp_by_key, kp_by_teamset)
-
-        g = {
-            "key": e["key"],
-            "event_id": e["event_id"],
-            "away": e["away"],
-            "home": e["home"],
-            "away_logo": e.get("away_logo"),
-            "home_logo": e.get("home_logo"),
-            "start_utc": e["start_utc"],
-            "network": e["network"],
-
-            "status_state": e.get("status_state"),
-            "status_detail": e.get("status_detail"),
-            "clock": e.get("clock"),
-            "period": e.get("period"),
-            "away_score": e.get("away_score"),
-            "home_score": e.get("home_score"),
-
-            "kp_found": kp is not None,
-            "kp_game_id": kp.get("GameID") if kp else None,
-            "kp_home_pred": (kp.get("VisitorPred") if flipped else kp.get("HomePred")) if kp else None,
-            "kp_away_pred": (kp.get("HomePred") if flipped else kp.get("VisitorPred")) if kp else None,
-            "kp_home_wp": ((100 - kp.get("HomeWP")) if (flipped and kp.get("HomeWP") is not None) else kp.get("HomeWP")) if kp else None,
-            "kp_thrill": kp.get("ThrillScore") if kp else None,
-            "kp_pred_tempo": kp.get("PredTempo") if kp else None,
-            "kp_home_rank": (kp.get("VisitorRank") if flipped else kp.get("HomeRank")) if kp else None,
-            "kp_away_rank": (kp.get("HomeRank") if flipped else kp.get("VisitorRank")) if kp else None,
-        }
-
-        _attach_conf_fields(g, e)
-        merged.append(g)
-
-    return {"date_espn": date_espn, "date_kp": kp_date(date_kp), "count": len(merged), "games": merged}
+def _fanmatch_or_none(date_kp: str) -> list[dict] | None:
+    try:
+        return fetch_fanmatch(date_kp)
+    except (HTTPException, sqlite3.Error, OSError) as exc:
+        logger.warning("KenPom predictions unavailable for %s (%s)", date_kp, type(exc).__name__)
+        return None
 
 
 def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
+    scoreboard = get_scoreboard_snapshot(date_espn, sport)
+    football = sport in ("cfb", "nfl")
+    espn_games = parse_games(scoreboard.data, football=football)
     future = is_future_yyyymmdd_eastern(date_espn)
-    if sport in ("cfb", "nfl") or future:
-        return espn_only_games(date_espn, sport, future=future)
+    date_kp = kp_date(date_kp)
+    fanmatch = None
+    if sport == "cbb" and not future and espn_games:
+        fanmatch = snapshots.get(
+            ("fanmatch", date_kp),
+            lambda: _fanmatch_or_none(date_kp),
+            30,
+        ).data
 
-    # strict then fallback to lenient (same as your current behavior)
-    try:
-        return merge_strict(date_espn, date_kp, sport)
-    except HTTPException as e:
-        detail = e.detail if isinstance(e.detail, dict) else {"error": str(e.detail)}
-        if detail.get("error") != "Merge missing KenPom for some ESPN games":
-            raise
+    kp_by_key = _kp_by_key(fanmatch or [])
+    kp_by_teamset = _kp_by_teamset(fanmatch or [])
+    games = []
+    for event in espn_games:
+        kp, flipped = _find_kp_match_for_espn_game(event, kp_by_key, kp_by_teamset)
+        home_wp = kp.get("HomeWP") if kp else None
+        game = {
+            **event,
+            "url": espn_game_url(event["event_id"], sport),
+            "kp_found": kp is not None,
+            "kp_game_id": kp.get("GameID") if kp else None,
+            "kp_home_pred": kp.get("VisitorPred" if flipped else "HomePred") if kp else None,
+            "kp_away_pred": kp.get("HomePred" if flipped else "VisitorPred") if kp else None,
+            "kp_home_wp": 100 - home_wp if flipped and home_wp is not None else home_wp,
+            "kp_thrill": kp.get("ThrillScore") if kp else None,
+            "kp_pred_tempo": kp.get("PredTempo") if kp else None,
+            "kp_home_rank": kp.get("VisitorRank" if flipped else "HomeRank") if kp else None,
+            "kp_away_rank": kp.get("HomeRank" if flipped else "VisitorRank") if kp else None,
+        }
+        _attach_conf_fields(game, event)
+        games.append(game)
 
-        try:
-            lenient = merge_lenient(date_espn, date_kp, sport)
-        except HTTPException as e2:
-            detail2 = e2.detail if isinstance(e2.detail, dict) else {"error": str(e2.detail)}
-            return {
-                "date_espn": date_espn,
-                "date_kp": kp_date(date_kp),
-                "count": 0,
-                "games": [],
-                "warning": "Lenient merge failed; see error for details.",
-                "error": detail2,
-                "missing_count": detail.get("missing_count", 0),
-                "missing_sample": detail.get("missing_sample", []),
-            }
-
-        lenient["missing_count"] = detail.get("missing_count", 0)
-        lenient["missing_sample"] = detail.get("missing_sample", [])
-        lenient["warning"] = "Some ESPN games did not match KenPom FanMatch for this date."
-        return lenient
+    result = {
+        "date_espn": date_espn,
+        "date_kp": date_kp,
+        "count": len(games),
+        "games": games,
+        "snapshot": scoreboard.metadata(),
+    }
+    if future:
+        result["mode"] = "future"
+    if sport == "cbb":
+        result["predictions_available"] = fanmatch is not None
+        if future:
+            result["warning"] = "Future date: KenPom data is not available until game day."
+        elif games and fanmatch is None:
+            result["warning"] = "KenPom predictions are temporarily unavailable."
+        elif any(not game["kp_found"] for game in games):
+            result["warning"] = "Some games have no KenPom prediction."
+    return result

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 import requests
 from fastapi import HTTPException
+from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
 PGA_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard"
 REQUEST_HEADERS = {"User-Agent": "sports-slate/1.0"}
@@ -53,33 +55,15 @@ def _score_display(score: Any) -> str:
     return str(n)
 
 
-def _holes_completed(competitor: Dict[str, Any]) -> Optional[int]:
-    linescores = competitor.get("linescores") or []
-    if not linescores:
-        return None
-
-    first_round = linescores[0] if isinstance(linescores[0], dict) else None
-    if not first_round:
-        return None
-
-    round_holes = first_round.get("linescores") or []
-    return len(round_holes) if isinstance(round_holes, list) else None
-
-
-def _parse_tee_time_from_competitor(comp: Dict[str, Any]) -> Optional[str]:
+def _parse_round_tee_time(round_score: dict) -> Optional[str]:
     # ESPN includes competitor-aggregates with advertised tee time strings in statistics entries.
     # Look for a timestamp-like string (e.g., "Thu Apr 02 10:12:00 PDT 2026").
-    for ls in (comp.get("linescores") or []):
-        if not isinstance(ls, dict):
-            continue
-        stats = ls.get("statistics") or {}
-        categories = stats.get("categories") or []
-        for category in categories:
-            for stat in category.get("stats") or []:
-                display = stat.get("displayValue")
-                if isinstance(display, str) and display.strip():
-                    if any(token in display for token in ["AM", "PM", "PDT", "EDT", "CST", "UTC"]):
-                        return display.strip()
+    stats = round_score.get("statistics") or {}
+    for category in stats.get("categories") or []:
+        for stat in category.get("stats") or []:
+            display = stat.get("displayValue")
+            if isinstance(display, str) and re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M|[A-Z]{3})\b", display):
+                return display.strip()
     return None
 
 
@@ -105,7 +89,9 @@ def _tee_time_sort_key(tee_time: Optional[str]) -> int:
     return 999999
 
 
-def _normalize_leaderboard_rows(competitors: List[Dict[str, Any]], default_tee_time: Optional[str] = None) -> List[Dict[str, Any]]:
+def _normalize_leaderboard_rows(
+    competitors: List[Dict[str, Any]], active_round: int, pending: bool = False
+) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for comp in competitors:
         athlete = comp.get("athlete") or {}
@@ -113,6 +99,8 @@ def _normalize_leaderboard_rows(competitors: List[Dict[str, Any]], default_tee_t
         score_num = _score_to_int(score_raw)
         round_strokes = {}
         round_to_par = {}
+        round_holes = {}
+        tee_time = None
         linescores = comp.get("linescores") or []
         for rs in linescores:
             if not isinstance(rs, dict):
@@ -132,8 +120,15 @@ def _normalize_leaderboard_rows(competitors: List[Dict[str, Any]], default_tee_t
             to_par_value = rs.get("displayValue")
             if to_par_value is not None:
                 round_to_par[round_num] = str(to_par_value)
+            holes = rs.get("linescores")
+            if isinstance(holes, list):
+                round_holes[round_num] = len(holes)
+            if round_num == active_round:
+                tee_time = _parse_round_tee_time(rs)
 
-        tee_time = _parse_tee_time_from_competitor(comp) or default_tee_time
+        holes_completed = round_holes.get(active_round)
+        not_started = pending or holes_completed == 0 or (holes_completed is None and tee_time is not None)
+        round_waiting = not_started and not any(round_holes.values())
         row = {
             "order": comp.get("order"),
             "player": {
@@ -148,17 +143,19 @@ def _normalize_leaderboard_rows(competitors: List[Dict[str, Any]], default_tee_t
                 "display": _score_display(score_raw),
                 "to_par": score_num,
             },
-            "holes_completed": _holes_completed(comp),
+            "holes_completed": 0 if not_started else holes_completed,
+            "round_holes": round_holes,
             "round_strokes": round_strokes,
             "round_to_par": round_to_par,
             "tee_time": tee_time,
+            "waiting_to_start": round_waiting,
         }
-        row["not_started"] = (row["holes_completed"] == 0)
+        row["not_started"] = not_started
         rows.append(row)
 
     # Sort: started by score, not-started by tee time (soonest first)
     def sort_key(r):
-        is_not_started = r.get("not_started", False)
+        is_not_started = r["waiting_to_start"]
         if is_not_started:
             # Not-started: sort by tee time (earliest first), then by name
             return (True, _tee_time_sort_key(r.get("tee_time")), r["player"].get("name") or "")
@@ -175,34 +172,50 @@ def _normalize_leaderboard_rows(competitors: List[Dict[str, Any]], default_tee_t
         if cur != prev_score:
             rank = idx
             prev_score = cur
-        row["position"] = rank if not row.get("not_started") else None
+        row["position"] = None if row["waiting_to_start"] else rank
 
     return rows
 
 
-def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, timeout: int = 15) -> Dict[str, Any]:
-    params: Dict[str, Any] = {}
-    if date_yyyymmdd:
-        params["dates"] = date_yyyymmdd
+def get_pga_scoreboard_snapshot(date_yyyymmdd: Optional[str] = None, timeout: int = 8) -> Snapshot:
+    date_key = date_yyyymmdd or ""
 
-    try:
-        response = requests.get(PGA_SCOREBOARD_URL, params=params, timeout=timeout, headers=REQUEST_HEADERS)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"ESPN request failed: {type(e).__name__}: {e}")
+    def fetch():
+        params = {"dates": date_key} if date_key else {}
+        try:
+            response = requests.get(PGA_SCOREBOARD_URL, params=params, timeout=timeout, headers=REQUEST_HEADERS)
+            response.raise_for_status()
+            return validate_scoreboard(response.json())
+        except requests.RequestException as exc:
+            raise HTTPException(status_code=502, detail="ESPN golf scores are temporarily unavailable.") from exc
 
-    if response.status_code != 200:
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "source": "espn",
-                "requested_url": response.url,
-                "status_code": response.status_code,
-                "body_preview": response.text[:800],
-            },
-        )
+    ttl = scoreboard_ttl(date_key)
+    return snapshots.get(("scoreboard", "pga", date_key), fetch, ttl, max_stale=max(900, ttl * 4))
 
-    data = response.json()
-    events = data.get("events") or []
+
+def _active_round(status: dict, competitors: list[dict]) -> int:
+    status_type = status.get("type") or {}
+    if status_type.get("state") == "pre":
+        return 1
+    detail = status_type.get("detail") or ""
+    match = re.search(r"\bround\s+(\d+)\b", detail, re.IGNORECASE)
+    if match:
+        return max(1, int(match[1]))
+    period = status.get("period")
+    if isinstance(period, int) and period > 0:
+        return period
+    completed_rounds = (
+        round_score["period"]
+        for competitor in competitors
+        for round_score in competitor.get("linescores") or []
+        if isinstance(round_score, dict) and isinstance(round_score.get("period"), int) and round_score.get("linescores")
+    )
+    return max(completed_rounds, default=1)
+
+
+def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, timeout: int = 8) -> Dict[str, Any]:
+    scoreboard = get_pga_scoreboard_snapshot(date_yyyymmdd, timeout)
+    events = scoreboard.data.get("events") or []
     if not events:
         return {
             "date": date_yyyymmdd,
@@ -210,15 +223,17 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
             "count": 0,
             "leaderboard": [],
             "source": PGA_SCOREBOARD_URL,
+            "snapshot": scoreboard.metadata(),
         }
 
     event = events[0]
     competition = (event.get("competitions") or [{}])[0]
-    status = (competition.get("status") or {}).get("type") or {}
+    competition_status = competition.get("status") or event.get("status") or {}
+    status = competition_status.get("type") or {}
 
     competitors = competition.get("competitors") or []
-    competition_time = competition.get("date") or event.get("date")
-    leaderboard = _normalize_leaderboard_rows(competitors, competition_time)
+    active_round = _active_round(competition_status, competitors)
+    leaderboard = _normalize_leaderboard_rows(competitors, active_round, pending=status.get("state") == "pre")
     total_count = len(leaderboard)
 
     if limit > 0:
@@ -241,6 +256,7 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
             "short_name": event.get("shortName"),
             "start_date": competition.get("date") or event.get("date"),
             "end_date": competition.get("endDate") or event.get("endDate"),
+            "active_round": active_round,
             "status": {
                 "state": status.get("state"),
                 "description": status.get("description"),
@@ -252,5 +268,6 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
         "count": len(leaderboard),
         "total_count": total_count,
         "leaderboard": leaderboard,
+        "snapshot": scoreboard.metadata(),
         "source": PGA_SCOREBOARD_URL,
     }

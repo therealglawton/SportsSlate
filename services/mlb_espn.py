@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 import requests
+from fastapi import HTTPException
+
+from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
 SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard"
 SUMMARY_URL = "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary"
@@ -404,24 +407,34 @@ def _fetch_summary_for_event(event_id: str, timeout: int = 12) -> Optional[Dict[
         return None
     return None
 
-def get_mlb_games(date_yyyymmdd: str, timeout: int = 12, use_summary_fallback: bool = True) -> List[Dict[str, Any]]:
+def get_mlb_scoreboard_snapshot(date_yyyymmdd: str, timeout: int = 8) -> Snapshot:
+    def fetch():
+        try:
+            response = requests.get(
+                SCOREBOARD_URL, params={"dates": date_yyyymmdd, "limit": 500}, timeout=timeout, headers=REQUEST_HEADERS
+            )
+            response.raise_for_status()
+            return validate_scoreboard(response.json())
+        except requests.RequestException as exc:
+            raise HTTPException(status_code=502, detail="ESPN baseball scores are temporarily unavailable.") from exc
+
+    ttl = scoreboard_ttl(date_yyyymmdd)
+    return snapshots.get(("scoreboard", "mlb", date_yyyymmdd), fetch, ttl, max_stale=max(900, ttl * 4))
+
+
+def get_mlb_games(
+    date_yyyymmdd: str, timeout: int = 8, use_summary_fallback: bool = True, *, scoreboard: dict | None = None
+) -> List[Dict[str, Any]]:
     """
     date_yyyymmdd: '20260113'
     Returns a list of games with teams + status + (final/live) scores when present.
     """
-    r = requests.get(
-        SCOREBOARD_URL,
-        params={"dates": date_yyyymmdd},
-        timeout=timeout,
-        headers=REQUEST_HEADERS,
-    )
-    r.raise_for_status()
-    data = r.json()
+    data = scoreboard if scoreboard is not None else get_mlb_scoreboard_snapshot(date_yyyymmdd, timeout).data
 
     out: List[Dict[str, Any]] = []
     # First pass: parse scoreboard JSON and collect events needing summary fallback
-    need_summary: Dict[int, str] = {}
-    for ev_idx, ev in enumerate(data.get("events", []) or []):
+    need_summary: Dict[int, tuple[str, int]] = {}
+    for ev in data.get("events", []) or []:
         event_id = ev.get("id")
         competitions = ev.get("competitions") or []
         if not competitions:
@@ -499,19 +512,20 @@ def get_mlb_games(date_yyyymmdd: str, timeout: int = 12, use_summary_fallback: b
                     away_probable = parsed
 
         # Defer summary lookups to a batched/parallel step to avoid serial network requests
-        if state == "pre" and use_summary_fallback and (not home_probable or not away_probable) and event_id:
-            need_summary[len(out)] = str(event_id)
-        is_between_innings = any(x in str(detail or "").lower() for x in ("middle", "end"))
-        missing_pitcher_name = not ((live or {}).get("pitcher") or {}).get("name")
-        if state == "in" and event_id and (
-            (not _has_live_essentials(live))
-            or (not _has_live_people(live))
-            or missing_pitcher_name
-            or (is_between_innings and not _has_due_up_names(live))
-        ):
-            need_summary[len(out)] = str(event_id)
-        if state == "post" and use_summary_fallback and event_id and not decisions:
-            need_summary[len(out)] = str(event_id)
+        if use_summary_fallback and event_id:
+            is_between_innings = any(x in detail.lower() for x in ("middle", "end"))
+            missing_live_detail = (
+                not _has_live_essentials(live)
+                or not _has_live_people(live)
+                or not ((live or {}).get("pitcher") or {}).get("name")
+                or (is_between_innings and not _has_due_up_names(live))
+            )
+            if state == "in" and missing_live_detail:
+                need_summary[len(out)] = (str(event_id), 4)
+            elif state == "pre" and (not home_probable or not away_probable):
+                need_summary[len(out)] = (str(event_id), 60)
+            elif state == "post" and not decisions:
+                need_summary[len(out)] = (str(event_id), 300)
 
         # If still missing probables for a pregame, we'll fill TBA later after any fallback
 
@@ -534,19 +548,24 @@ def get_mlb_games(date_yyyymmdd: str, timeout: int = 12, use_summary_fallback: b
         })
 
     # If we need to enrich some events with summary lookups, do that in parallel
-    if use_summary_fallback and need_summary:
+    if need_summary:
         try:
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
-            def _fetch_wrap(idx, eid):
+            def _fetch_wrap(idx, eid, ttl):
                 try:
-                    return idx, _fetch_summary_for_event(eid, timeout=timeout)
+                    summary = snapshots.get(
+                        ("mlb-summary", eid, ttl),
+                        lambda: _fetch_summary_for_event(eid, timeout=min(timeout, 2)),
+                        ttl,
+                    )
+                    return idx, summary.data
                 except Exception:
                     return idx, None
 
             max_workers = min(8, max(2, len(need_summary)))
             with ThreadPoolExecutor(max_workers=max_workers) as ex:
-                futures = [ex.submit(_fetch_wrap, idx, eid) for idx, eid in need_summary.items()]
+                futures = [ex.submit(_fetch_wrap, idx, eid, ttl) for idx, (eid, ttl) in need_summary.items()]
                 for f in as_completed(futures):
                     try:
                         idx, fb = f.result()

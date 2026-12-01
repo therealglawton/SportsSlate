@@ -1,16 +1,19 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+from datetime import date as Date, datetime
 from fastapi import FastAPI, Query
 from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 import os
 
-from utils.dates import today_yyyymmdd_eastern
+from utils.dates import TZ, today_yyyymmdd_eastern
 from services.espn import urls_by_event_id
 from services.build import build_games_for_date
+from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
 from services.pga_espn import get_pga_leaderboard
+from services.slate import SPORTS, Sport, get_live_slate
 
 app = FastAPI()
 
@@ -135,18 +138,24 @@ def games(
     date_kp = date_kp or date_espn
     return build_games_for_date(date_espn, date_kp, sport.lower() if sport else "cbb")
 
+
+@app.get("/api/live")
+def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(default=None)):
+    return get_live_slate(sport or list(SPORTS), date or datetime.now(TZ).date())
+
+
 # Optional: mount debug routes only when DEBUG=1
 if os.getenv("DEBUG", "0") == "1":
     from routers.debug import router as debug_router
     app.include_router(debug_router)
 
-from services.mlb_espn import get_mlb_games
-
 @app.get("/mlb/games")
 def mlb_games(date: str):
+    scoreboard = get_mlb_scoreboard_snapshot(date)
     return {
         "date": date,
-        "games": get_mlb_games(date)
+        "games": get_mlb_games(date, use_summary_fallback=not scoreboard.stale, scoreboard=scoreboard.data),
+        "snapshot": scoreboard.metadata(),
     }
 
 

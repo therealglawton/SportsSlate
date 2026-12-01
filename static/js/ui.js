@@ -25,32 +25,31 @@ const SPORT_TABS = {
   pga: "tabPga",
 };
 const ALL_SPORTS = Object.keys(SPORT_TABS);
+const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", pga: "PGA Tour" };
+const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 
 const state = {
-  sport: "mlb",
+  sport: "live",
   visibleSports: ALL_SPORTS,
   games: [],            // CBB/CFB/NFL games
   mlbGames: [],         // MLB games
-  urlsByEventId: {},
+  predictionsAvailable: false,
+  pgaDate: "",
+  viewKey: "",
+  latestRequest: 0,
+  loading: false,
+  hasData: false,
 
   sort: { key: "time", dir: "asc" }, // default: time asc (thrill tiebreaker desc)
 
   filters: {
-    minThrill: 0,
-    // Conference filter:
-    // "" = all
-    // "hi" = high major
-    // "mid" = mid major
-    // "conf:<id>" = specific conference id
-    confChoice: "",
+    cbb: { minThrill: 0, confChoice: "" },
+    cfb: { confChoice: "" },
   },
 
   timers: {
-    livePollTimer: null,
-    idlePollTimer: null,
-    pollInFlight: false,
-    updatedTimer: null,
-    lastUpdatedMs: null,
+    mode: "off",
+    poll: null,
   },
 };
 
@@ -103,24 +102,28 @@ function getPersistedVisibleSports() {
 }
 
 function renderSportTabs() {
-  for (const [sport, id] of Object.entries(SPORT_TABS)) {
+  for (const [sport, id] of Object.entries({ live: "tabLive", ...SPORT_TABS })) {
     const tab = $(id);
     if (!tab) continue;
     const active = state.sport === sport;
-    tab.hidden = !state.visibleSports.includes(sport);
+    tab.hidden = sport !== "live" && !state.visibleSports.includes(sport);
     tab.classList.toggle("active", active);
     tab.setAttribute("aria-selected", String(active));
   }
 }
 
-function setSport(sport) {
-  if (!state.visibleSports.includes(sport)) sport = state.visibleSports[0];
+function setSport(sport, date = "") {
+  if (sport !== "live" && !state.visibleSports.includes(sport)) sport = state.visibleSports[0];
   state.sport = sport;
+  state.pgaDate = sport === "pga" ? date : "";
   persistSport(sport);
+  document.documentElement.classList.toggle("live-now", sport === "live");
   for (const availableSport of ALL_SPORTS) {
     document.documentElement.classList.toggle(availableSport, availableSport === sport);
   }
   renderSportTabs();
+  const heading = $("liveSlateHeading");
+  if (heading && sport !== "live") heading.hidden = true;
 
   const isCbb = sport === "cbb";
   const isPga = sport === "pga";
@@ -134,8 +137,8 @@ function setSport(sport) {
     const isMobile = typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches;
     pgaSection.style.display = isPga ? (isMobile ? "flex" : "block") : "none";
   }
-  if (cardBoard) cardBoard.style.display = isPga ? "none" : "block";
-  if (controlsInline) controlsInline.style.display = isPga ? "none" : "flex";
+  if (cardBoard && isPga) cardBoard.style.display = "none";
+  if (controlsInline) controlsInline.style.display = isPga || sport === "live" ? "none" : "flex";
 
   // Clear non-PGA status lines when switching to PGA
   if (isPga) {
@@ -150,7 +153,10 @@ function setSport(sport) {
 
   // Control availability by sport
   const minThrillEl = $("minThrill");
-  if (minThrillEl) minThrillEl.disabled = !isCbb;
+  if (minThrillEl) {
+    minThrillEl.disabled = !isCbb || !state.predictionsAvailable;
+    minThrillEl.value = String(state.filters.cbb.minThrill);
+  }
 
   const confFilterEl = $("confFilter");
   if (confFilterEl) confFilterEl.disabled = !(sport === "cbb" || sport === "cfb");
@@ -158,20 +164,11 @@ function setSport(sport) {
   const clearFiltersEl = $("clearFilters");
   if (clearFiltersEl) clearFiltersEl.disabled = !(sport === "cbb" || sport === "cfb");
 
-  // Stop active polling while switching sports
-  setPollingMode("off");
-
-  if (isPga) {
-    // Load PGA leaderboard (function defined in pga_dev.js)
-    if (typeof loadLeaderboard === "function") {
-      loadLeaderboard();
-    }
-  } else {
-    loadGames(null, false);
-  }
+  loadGames(date ? yyyymmddFromDateInput(date) : null);
 }
 
 function wireTabs() {
+  $("tabLive")?.addEventListener("click", () => setSport("live"));
   for (const [sport, id] of Object.entries(SPORT_TABS)) {
     $(id)?.addEventListener("click", () => setSport(sport));
   }
@@ -213,7 +210,10 @@ function wireSportPicker() {
     }
 
     dialog.close();
-    if (visibleSports.includes(state.sport)) {
+    if (state.sport === "live") {
+      renderSportTabs();
+      loadGames();
+    } else if (visibleSports.includes(state.sport)) {
       renderSportTabs();
     } else {
       setSport(visibleSports[0]);
@@ -321,6 +321,13 @@ function showError(text) {
   el.textContent = formatErrorMessage(text);
 }
 
+function setScoreStatus(message = "") {
+  const el = $("scoreStatus");
+  if (!el || el.textContent === message) return;
+  el.textContent = message;
+  el.hidden = !message;
+}
+
 function clearTableForFullLoad() {
   const tbl = $("tbl");
   const tbody = $("tbody");
@@ -336,76 +343,19 @@ function clearTableForFullLoad() {
 }
 
 // =====================================================
-// Polling: live (3s) + idle (60s), silent refresh
+// Refresh visible views at a cadence suited to the sport.
 // =====================================================
 function setPollingMode(mode) {
-  // mode: "live" | "idle" | "off"
-
-  // clear everything first
-  if (state.timers.livePollTimer) {
-    clearInterval(state.timers.livePollTimer);
-    state.timers.livePollTimer = null;
-  }
-  if (state.timers.idlePollTimer) {
-    clearInterval(state.timers.idlePollTimer);
-    state.timers.idlePollTimer = null;
-  }
-
-  const poll = (ms) => {
-    return setInterval(async () => {
-      if (state.timers.pollInFlight) return;
-      state.timers.pollInFlight = true;
-      // Heartbeat for auto-refresh visibility even when a poll request fails.
-      setLastUpdatedNow();
-      const cur = yyyymmddFromDateInput($("datePicker")?.value || "");
-      try {
-        await loadGames(cur, true); // silent refresh
-      } finally {
-        state.timers.pollInFlight = false;
-      }
-    }, ms);
-  };
-
-  if (mode === "live") {
-    state.timers.livePollTimer = poll(3000);
-    return;
-  }
-
-  if (mode === "idle") {
-    state.timers.idlePollTimer = poll(60000);
-    return;
-  }
-
-  // "off" → nothing running
+  if (state.timers.mode === mode) return;
+  clearInterval(state.timers.poll);
+  state.timers.mode = mode;
+  state.timers.poll = mode === "off" ? null : setInterval(refreshVisibleView, POLL_DELAYS[mode]);
 }
 
-// =====================================================
-// Updated-ago ticker
-// =====================================================
-function formatAgo(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s}s`;
-
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  if (m < 60) return `${m}m ${r}s`;
-
-  const h = Math.floor(m / 60);
-  return `${h}h ${m % 60}m`;
-}
-
-function setLastUpdatedNow() {
-  state.timers.lastUpdatedMs = Date.now();
-
-  const el = $("updatedAgo");
-  if (!el) return;
-
-  if (state.timers.updatedTimer) clearInterval(state.timers.updatedTimer);
-  el.textContent = "0s";
-
-  state.timers.updatedTimer = setInterval(() => {
-    el.textContent = formatAgo(Date.now() - state.timers.lastUpdatedMs);
-  }, 1000);
+function refreshVisibleView() {
+  if (!document.hidden && !state.loading && state.timers.mode !== "off") {
+    return loadGames(null, true);
+  }
 }
 
 // =====================================================
@@ -514,7 +464,7 @@ function fmtFinalScoreWithTeams(g) {
   return g.score || fmtPred(g) || "Final";
 }
 
-function buildCfbTeamWithLogo(teamName, logoUrl) {
+function buildFootballTeamWithLogo(teamName, logoUrl) {
   const wrap = document.createElement("span");
   wrap.className = "cfb-team-with-logo";
 
@@ -523,7 +473,7 @@ function buildCfbTeamWithLogo(teamName, logoUrl) {
     const img = document.createElement("img");
     img.className = "cfb-team-logo";
     img.src = logo;
-    img.alt = teamName ? `${teamName} logo` : "Team logo";
+    img.alt = "";
     img.loading = "lazy";
     img.decoding = "async";
     wrap.appendChild(img);
@@ -543,15 +493,124 @@ function buildCfbMatchupBlock(g) {
 
   const awayRow = document.createElement("div");
   awayRow.className = "cfb-matchup-row";
-  awayRow.appendChild(buildCfbTeamWithLogo(g.away, g.away_logo));
+  awayRow.appendChild(buildFootballTeamWithLogo(g.away, g.away_logo));
 
   const homeRow = document.createElement("div");
   homeRow.className = "cfb-matchup-row";
-  homeRow.appendChild(buildCfbTeamWithLogo(g.home, g.home_logo));
+  homeRow.appendChild(buildFootballTeamWithLogo(g.home, g.home_logo));
 
   container.appendChild(awayRow);
   container.appendChild(homeRow);
   return container;
+}
+
+function buildFootballSituation(live) {
+  const situation = document.createElement("div");
+  situation.className = "football-situation";
+
+  if (live.down_distance || live.ball_position) {
+    const details = document.createElement("div");
+    details.className = "football-situation-details";
+    if (live.down_distance) {
+      const down = document.createElement("strong");
+      down.textContent = live.down_distance;
+      details.appendChild(down);
+    }
+    if (live.ball_position) {
+      const spot = document.createElement("span");
+      spot.textContent = "Ball at " + live.ball_position;
+      details.appendChild(spot);
+    }
+    situation.appendChild(details);
+  }
+
+  if (live.ball_position && Number.isFinite(live.field_percent)) {
+    const field = document.createElement("div");
+    field.className = "football-field";
+    field.setAttribute("aria-hidden", "true");
+
+    const ball = document.createElement("span");
+    ball.className = "football-field-ball";
+    ball.style.setProperty("--ball-position", live.field_percent + "%");
+    field.appendChild(ball);
+
+    const labels = document.createElement("div");
+    labels.className = "football-field-labels";
+    labels.setAttribute("aria-hidden", "true");
+    for (const name of [live.away_abbr || "Away", "50", live.home_abbr || "Home"]) {
+      const label = document.createElement("span");
+      label.textContent = name;
+      labels.appendChild(label);
+    }
+    situation.append(field, labels);
+  }
+
+  if (live.last_play) {
+    const lastPlay = document.createElement("p");
+    lastPlay.className = "football-last-play";
+    const label = document.createElement("strong");
+    label.textContent = "Last play ";
+    lastPlay.append(label, live.last_play);
+    situation.appendChild(lastPlay);
+  }
+
+  return situation;
+}
+
+function renderFootballLiveCard(card, game, href) {
+  card.classList.add("football-live-card");
+  const live = game.football_live || {};
+
+  const header = document.createElement("div");
+  header.className = "football-live-header";
+  const badge = document.createElement("span");
+  badge.className = "football-live-badge";
+  badge.textContent = "Live";
+  header.appendChild(badge);
+  if (game.status_detail) {
+    const clock = document.createElement("span");
+    clock.className = "football-live-clock";
+    clock.textContent = game.status_detail;
+    header.appendChild(clock);
+  }
+
+  const scoreboard = document.createElement(href ? "a" : "div");
+  scoreboard.className = "football-scoreboard";
+  if (href) {
+    scoreboard.href = href;
+    scoreboard.target = "_blank";
+    scoreboard.rel = "noopener noreferrer";
+  }
+
+  for (const side of ["away", "home"]) {
+    const row = document.createElement("div");
+    row.className = "football-score-row";
+    row.appendChild(buildFootballTeamWithLogo(game[side], game[side + "_logo"]));
+
+    if (side === live.possession) {
+      const possession = document.createElement("span");
+      possession.className = "football-possession";
+      possession.textContent = "Possession";
+      row.appendChild(possession);
+    }
+
+    const score = document.createElement("strong");
+    score.className = "football-score";
+    score.textContent = String(game[side + "_score"] ?? "—");
+    row.appendChild(score);
+    scoreboard.appendChild(row);
+  }
+  card.append(header, scoreboard);
+
+  if (live.down_distance || live.ball_position || live.last_play) {
+    card.appendChild(buildFootballSituation(live));
+  }
+  if (game.network) {
+    const footer = document.createElement("div");
+    footer.className = "footer";
+    footer.textContent = game.network;
+    card.appendChild(footer);
+  }
 }
 
 function buildCbbFinalScoreboard(g) {
@@ -760,8 +819,7 @@ function renderTable(games) {
     const matchup = document.createElement("td");
     matchup.className = "matchup";
 
-    const eventId = String(g.event_id || "");
-    const href = state.urlsByEventId[eventId] || "";
+    const href = g.url || "";
     const hasTeamLogos = !!(g.away_logo || g.home_logo);
 
     if (state.sport === "cfb" && hasTeamLogos) {
@@ -875,12 +933,17 @@ function renderCards(games) {
 
     card.classList.add(stateCls);
 
+    const href = g.url || "";
+    if (isFootball && !futureMode && stateCls === "live") {
+      renderFootballLiveCard(card, g, href);
+      board.appendChild(card);
+      continue;
+    }
+
     // Matchup (link if available)
     const matchup = document.createElement("div");
     matchup.className = "matchup";
 
-    const eventId = String(g.event_id || "");
-    const href = state.urlsByEventId[eventId] || "";
     const hasTeamLogos = !!(g.away_logo || g.home_logo);
 
     if (state.sport === "cfb" && hasTeamLogos) {
@@ -1694,7 +1757,8 @@ function buildConferenceOptions() {
   const sel = $("confFilter");
   if (!sel) return;
 
-  const prev = state.filters.confChoice || "";
+  const filters = state.filters[state.sport];
+  const prev = filters.confChoice;
 
   if (state.sport === "cfb") {
     sel.innerHTML = "";
@@ -1711,7 +1775,7 @@ function buildConferenceOptions() {
       sel.value = prev;
     } else {
       sel.value = "";
-      state.filters.confChoice = "";
+      filters.confChoice = "";
     }
     return;
   }
@@ -1764,7 +1828,7 @@ function buildConferenceOptions() {
     sel.value = prev;
   } else {
     sel.value = "";
-    state.filters.confChoice = "";
+    filters.confChoice = "";
   }
 }
 
@@ -1772,8 +1836,10 @@ function buildConferenceOptions() {
 // Filtering
 // =====================================================
 function applyFilters(games) {
-  const minT = Number(state.filters.minThrill) || 0;
-  const confChoice = String(state.filters.confChoice || "");
+  const filters = state.filters[state.sport];
+  if (!filters) return games;
+  const minT = state.predictionsAvailable ? (filters.minThrill || 0) : 0;
+  const confChoice = filters.confChoice;
 
   return games.filter((g) => {
     if (minT > 0) {
@@ -1844,55 +1910,36 @@ function wireSorting() {
 
 function wireFilters() {
   $("minThrill")?.addEventListener("change", (e) => {
-    state.filters.minThrill = Number(e.target.value) || 0;
+    state.filters.cbb.minThrill = Number(e.target.value) || 0;
     applySortAndRender();
   });
 
   $("confFilter")?.addEventListener("change", (e) => {
     const v = e.target.value || "";
     if (v === "__sep__") return;
-    state.filters.confChoice = v;
+    const filters = state.filters[state.sport];
+    if (!filters) return;
+    filters.confChoice = v;
     applySortAndRender();
   });
 
   $("clearFilters")?.addEventListener("click", () => {
-    state.filters.minThrill = 0;
-    state.filters.confChoice = "";
+    const filters = state.filters[state.sport];
+    if (!filters) return;
+    if (state.sport === "cbb") {
+      filters.minThrill = 0;
+      if ($("minThrill")) $("minThrill").value = "0";
+    }
+    filters.confChoice = "";
 
-    if ($("minThrill")) $("minThrill").value = "0";
     if ($("confFilter")) $("confFilter").value = "";
 
     applySortAndRender();
   });
 
-  $("datePicker")?.addEventListener("change", async (e) => {
-    // Check for version updates when user changes date (simulates pull-to-refresh)
-    const localVersion = getLocalAppVersion();
-    const cacheKey = 'sportsSlate_checked_version';
-    const lastCheckedVersion = sessionStorage.getItem(cacheKey);
-    
-    try {
-      const response = await fetch('/api/version', { cache: 'no-store' });
-      if (response.ok) {
-        const data = await response.json();
-        const remoteVersion = data.version;
-        sessionStorage.setItem(cacheKey, remoteVersion);
-        
-        // If version changed, force hard reload
-        if (localVersion !== remoteVersion && lastCheckedVersion !== remoteVersion) {
-          const timeStamp = Date.now();
-          window.location.href = window.location.pathname + `?v=${remoteVersion}&t=${timeStamp}`;
-          return;
-        }
-      }
-    } catch (err) {
-      // Silently ignore version check errors
-    }
-    
-    // Proceed with normal date change
-    const yyyymmdd = yyyymmddFromDateInput(e.target.value);
-    persistDate(e.target.value);
-    loadGames(yyyymmdd);
+  $("datePicker")?.addEventListener("change", (e) => {
+    loadGames(yyyymmddFromDateInput(e.target.value));
+    checkAndHandleVersionUpdate();
   });
 
   $("prevDayBtn")?.addEventListener("click", () => {
@@ -1923,182 +1970,201 @@ function wireFilters() {
 // =====================================================
 // Fetch helpers
 // =====================================================
-async function fetchEspnUrls(date_espn, sport = "cbb") {
-  try {
-    const resp = await fetchWithTimeout(`/urls/espn?date_espn=${date_espn}&sport=${encodeURIComponent(sport)}`);
-    const data = await resp.json();
-    return (resp.ok && data.urls_by_event_id) ? data.urls_by_event_id : {};
-  } catch {
-    return {};
-  }
-}
-
-async function fetchWithTimeout(url, timeoutMs = 15000) {
+async function fetchScoreData(url, timeoutMs = 15000) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal, cache: "no-store" });
+    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      throw new Error(typeof data?.detail === "string" ? data.detail : "Scores are temporarily unavailable.");
+    }
+    return data;
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(timeout);
   }
 }
 
-async function fetchGames(date_espn, date_kp, sport = "cbb") {
-  const url = `/games?date_espn=${date_espn}&date_kp=${date_kp}&sport=${encodeURIComponent(sport)}`;
-  const resp = await fetchWithTimeout(url);
-  let data = {};
-  try {
-    data = await resp.json();
-  } catch {
-    data = {};
+function renderLiveSlate(data) {
+  const board = $("cardBoard");
+  if (!board) return;
+  board.replaceChildren();
+  const live = data.live || [];
+  const upcoming = data.upcoming || [];
+  const cards = live.length ? live : upcoming;
+
+  const heading = $("liveSlateHeading");
+  if (heading) {
+    heading.hidden = false;
+    heading.textContent = live.length ? "In progress" : "Coming up";
   }
-  return { resp, data };
+  if (cards.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = data.unavailable_sports?.length
+      ? "No games found in the scoreboards currently available."
+      : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
+    board.appendChild(empty);
+  }
+
+  const kickoffFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "short", hour: "numeric", minute: "2-digit",
+  });
+  for (const game of cards) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "game-card live-now-card " + (live.length ? "live" : "upcoming");
+    card.addEventListener("click", () => {
+      setSport(game.sport, game.sport === "pga" && live.length ? "" : game.date);
+    });
+
+    const header = document.createElement("span");
+    header.className = "live-now-card-header";
+    const league = document.createElement("span");
+    league.className = "live-now-league";
+    league.textContent = SPORT_LABELS[game.sport];
+    const context = document.createElement("span");
+    context.textContent = live.length ? (game.detail || "Live") : kickoffFormat.format(new Date(game.start));
+    header.append(league, context);
+
+    const title = document.createElement("strong");
+    title.className = "live-now-matchup";
+    title.textContent = game.title;
+    card.append(header, title);
+    if (live.length && game.away_score != null && game.home_score != null) {
+      const score = document.createElement("strong");
+      score.className = "live-now-score";
+      score.textContent = game.away_score + "–" + game.home_score;
+      card.appendChild(score);
+    }
+    if (game.network) {
+      const network = document.createElement("span");
+      network.className = "live-now-network";
+      network.textContent = game.network;
+      card.appendChild(network);
+    }
+    board.appendChild(card);
+  }
+  board.style.display = cards.length ? "grid" : "block";
 }
 
-async function fetchMlbGames(date_yyyymmdd) {
-  const resp = await fetchWithTimeout(`/mlb/games?date=${date_yyyymmdd}`);
-  const data = await resp.json();
-  return { resp, data };
+function slateStatus(data) {
+  const messages = [];
+  if (data.stale_sports?.length) {
+    messages.push("Showing last available scores for " + data.stale_sports.map((sport) => SPORT_LABELS[sport]).join(", ") + ".");
+  }
+  if (data.unavailable_sports?.length) {
+    messages.push("Some games from " + data.unavailable_sports.map((sport) => SPORT_LABELS[sport]).join(", ") + " are unavailable.");
+  }
+  return messages.join(" ");
 }
 
-// =====================================================
-// Main load function (supports silent refresh)
-// =====================================================
 async function loadGames(yyyymmdd = null, silent = false) {
-  clearError();
-  if (!silent) clearTableForFullLoad();
-
-  if (!yyyymmdd) {
-    let pickerVal = $("datePicker")?.value || "";
-    if (!pickerVal) {
-      pickerVal = getPersistedDate() || "";
-      if (pickerVal && $("datePicker")) $("datePicker").value = pickerVal;
-    }
-    yyyymmdd = pickerVal ? yyyymmddFromDateInput(pickerVal) : null;
-  }
-  if (!yyyymmdd) {
-    const { yyyy, mm, dd } = todayParts();
-    yyyymmdd = `${yyyy}${mm}${dd}`;
-    if ($("datePicker")) {
-      $("datePicker").value = `${yyyy}-${mm}-${dd}`;
-    }
-  }
-  persistDate(isoFromYYYYMMDD(yyyymmdd));
-
-  const date_kp = isoFromYYYYMMDD(yyyymmdd);
-  const date_espn = yyyymmdd;
   const sport = state.sport;
+  const today = todayIsoLocal();
+  const picker = $("datePicker");
+  const isSportSchedule = sport !== "live" && sport !== "pga";
+  let date = today;
+  let url;
+  let timeout;
+  let idleMode = "idle";
 
-  if ($("datePicker")) $("datePicker").value = date_kp;
-  const isSelectedView = () => state.sport === sport && $("datePicker")?.value === date_kp;
-
-  // ---------------------------
-  // MLB
-  // ---------------------------
-  if (sport === "mlb") {
-    state.urlsByEventId = {};
-    const prevMlbGames = state.mlbGames || [];
-
-    let resp, data;
-    try {
-      ({ resp, data } = await fetchMlbGames(date_espn));
-    } catch (e) {
-      if (isSelectedView() && !silent) showError(e);
-      return;
+  if (sport === "live") {
+    const query = new URLSearchParams({ date: today });
+    for (const selected of state.visibleSports) query.append("sport", selected);
+    url = "/api/live?" + query.toString();
+    timeout = 20000;
+  } else if (sport === "pga") {
+    date = state.pgaDate || today;
+    const query = new URLSearchParams({ limit: "0" });
+    if (state.pgaDate) query.set("date", yyyymmddFromDateInput(date));
+    url = "/pga/leaderboard?" + query.toString();
+    if (date !== today) idleMode = "off";
+  } else {
+    date = yyyymmdd ? isoFromYYYYMMDD(yyyymmdd) : (picker?.value || getPersistedDate() || today);
+    const espnDate = yyyymmddFromDateInput(date);
+    if (!silent) {
+      if (picker) picker.value = date;
+      persistDate(date);
     }
-    if (!isSelectedView()) return;
-
-    if (!resp.ok) {
-      if (!silent) showError(JSON.stringify(data, null, 2));
-      return;
-    }
-
-    state.mlbGames = enrichMlbLiveContext(prevMlbGames, data.games || []);
-
-    // MLB doesn't use KP future mode styling, but does share polling behavior.
-    document.documentElement.classList.remove("future");
-    const hasLive = state.mlbGames.some((g) => isMlbLiveGame(g));
-    setPollingMode(hasLive ? "live" : "idle");
-
-    updateCountLine(state.mlbGames.length, state.mlbGames.length);
-    renderMlbCards(state.mlbGames);
-    setLastUpdatedNow();
-    return;
+    const query = new URLSearchParams(sport === "mlb"
+      ? { date: espnDate }
+      : { date_espn: espnDate, date_kp: date, sport });
+    url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
+    if (date !== today) idleMode = "off";
   }
 
-  // ---------------------------
-  // CBB/CFB/NFL (ESPN behavior)
-  // ---------------------------
-  if (sport === "cbb" || sport === "cfb" || sport === "nfl") {
-    // URLs for external deep-links via ESPN as available.
-    const urlsByEventId = await fetchEspnUrls(date_espn, sport);
-    if (!isSelectedView()) return;
-
-    let resp, data;
-    try {
-      ({ resp, data } = await fetchGames(date_espn, date_kp, sport));
-    } catch (e) {
-      if (isSelectedView() && !silent) showError(e);
-      return;
+  if (state.viewKey !== url) {
+    state.viewKey = url;
+    state.hasData = false;
+    state.predictionsAvailable = false;
+    setPollingMode("off");
+    clearError();
+    clearTableForFullLoad();
+    setScoreStatus("Loading scores…");
+    if (sport === "live" && $("liveSlateHeading")) $("liveSlateHeading").hidden = true;
+    if (sport === "pga") resetPgaLeaderboard();
+    if (sport === "mlb") state.mlbGames = [];
+    if (isSportSchedule && sport !== "mlb") {
+      state.games = [];
+      if ($("minThrill")) $("minThrill").disabled = true;
     }
-    if (!isSelectedView()) return;
-
-    if (!resp.ok) {
-      if (!silent) showError(JSON.stringify(data, null, 2));
-      return;
-    }
-
-    state.urlsByEventId = urlsByEventId;
-    state.games = Array.isArray(data.games) ? data.games : [];
-
-    // Future date mode (drives future-day rendering + CSS)
-    const isFuture = data.mode === "future";
-    document.documentElement.classList.toggle("future", isFuture);
-
-    const hasLive = state.games.some(isLiveGame);
-    const isToday = date_kp === todayIsoLocal();
-    setPollingMode(!isFuture && isToday ? (hasLive ? "live" : "idle") : "off");
-
-    if (sport === "cbb" || sport === "cfb") {
-      buildConferenceOptions();
-    }
-
-    applySortAndRender();
-    setLastUpdatedNow();
-    return;
   }
 
-  // ---------------------------
-  // Fallback: treat as CBB
-  // ---------------------------
-  state.urlsByEventId = await fetchEspnUrls(date_espn);
-
-  let resp, data;
+  const request = ++state.latestRequest;
+  state.loading = true;
   try {
-    ({ resp, data } = await fetchGames(date_espn, date_kp));
-  } catch (e) {
-    showError(e);
-    return;
+    const data = await fetchScoreData(url, timeout);
+    if (request !== state.latestRequest) return;
+    clearError();
+
+    if (data.snapshot?.stale && state.hasData) {
+      setScoreStatus("Scores may be out of date. Showing the last available scores.");
+      return;
+    }
+
+    document.documentElement.classList.toggle("future", isSportSchedule && sport !== "mlb" && data.mode === "future");
+    let pollMode = idleMode;
+    if (sport === "live") {
+      renderLiveSlate(data);
+      if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";
+      else if (data.live?.length) pollMode = "golf";
+    } else if (sport === "pga") {
+      renderPgaLeaderboard(data);
+      if (idleMode !== "off" && data.event?.status?.state === "in") pollMode = "golf";
+    } else if (sport === "mlb") {
+      state.mlbGames = enrichMlbLiveContext(state.mlbGames, data.games || []);
+      updateCountLine(state.mlbGames.length, state.mlbGames.length);
+      renderMlbCards(state.mlbGames);
+      if (idleMode !== "off" && state.mlbGames.some(isMlbLiveGame)) pollMode = "live";
+    } else {
+      state.games = data.games || [];
+      state.predictionsAvailable = sport === "cbb" && data.predictions_available !== false;
+      if ($("minThrill")) $("minThrill").disabled = !state.predictionsAvailable;
+      if (sport === "cbb" || sport === "cfb") buildConferenceOptions();
+      applySortAndRender();
+      if (data.mode === "future") pollMode = "off";
+      else if (idleMode !== "off" && state.games.some(isLiveGame)) pollMode = "live";
+    }
+
+    const status = [];
+    if (data.snapshot?.stale) status.push("Scores may be out of date. Showing the last available scores.");
+    if (sport === "live") status.push(slateStatus(data));
+    if (sport === "cbb" && data.mode !== "future" && data.warning) status.push(data.warning);
+    setScoreStatus(status.filter(Boolean).join(" "));
+    state.hasData = true;
+    setPollingMode(pollMode);
+  } catch (error) {
+    if (request !== state.latestRequest) return;
+    if (state.hasData) setScoreStatus("Scores may be out of date. Showing the last available scores.");
+    else {
+      setScoreStatus("");
+      showError(error?.message || error);
+      setPollingMode(idleMode);
+    }
+  } finally {
+    if (request === state.latestRequest) state.loading = false;
   }
-
-  if (!resp.ok) {
-    showError(JSON.stringify(data, null, 2));
-    return;
-  }
-
-  state.games = Array.isArray(data.games) ? data.games : [];
-
-  // Future date mode (drives future-day rendering + CSS)
-  const isFuture = data.mode === "future";
-  document.documentElement.classList.toggle("future", isFuture);
-
-  const hasLive = state.games.some((g) => String(g.status_state || "").toLowerCase() === "in" || g.status === "live");
-  const isToday = ($("datePicker")?.value || "") === todayIsoLocal();
-  setPollingMode(!isFuture && isToday ? (hasLive ? "live" : "idle") : "off");
-
-  buildConferenceOptions();
-  applySortAndRender();
-  setLastUpdatedNow();
 }
 
 // =====================================================
@@ -2158,6 +2224,7 @@ function boot() {
   
   wireTabs();
   wireSportPicker();
+  document.addEventListener("visibilitychange", refreshVisibleView);
   wireSorting();
   wireFilters();
   state.visibleSports = getPersistedVisibleSports();
@@ -2167,7 +2234,7 @@ function boot() {
     sessionStorage.setItem("sportsSlate_session_init", "true");
   }
 
-  let initialSport = "mlb";
+  let initialSport = "live";
 
   if (isExistingTab) {
     initialSport = getPersistedSport() || initialSport;
