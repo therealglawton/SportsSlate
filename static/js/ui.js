@@ -16,9 +16,19 @@ const mlbLogoTemplateCache = new Map();
 // ---------------------
 const STORAGE_KEY_SPORT = "sportsSlate_sport";
 const STORAGE_KEY_DATE = "sportsSlate_date";
+const STORAGE_KEY_VISIBLE_SPORTS = "sportsSlate_visibleSports";
+const SPORT_TABS = {
+  mlb: "tabMlb",
+  nfl: "tabNfl",
+  cfb: "tabCfb",
+  cbb: "tabCbb",
+  pga: "tabPga",
+};
+const ALL_SPORTS = Object.keys(SPORT_TABS);
 
 const state = {
-  sport: "mlb",         // "cbb" | "mlb" | "nfl" | "cfb"
+  sport: "mlb",
+  visibleSports: ALL_SPORTS,
   games: [],            // CBB/CFB/NFL games
   mlbGames: [],         // MLB games
   urlsByEventId: {},
@@ -45,7 +55,7 @@ const state = {
 };
 
 // =====================================================
-// Tabs (CBB / MLB)
+// Sport tabs
 // =====================================================
 function persistSport(sport) {
   try {
@@ -79,43 +89,41 @@ function getPersistedDate() {
   }
 }
 
+function getPersistedVisibleSports() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_VISIBLE_SPORTS));
+    if (Array.isArray(saved)) {
+      const visibleSports = ALL_SPORTS.filter((sport) => saved.includes(sport));
+      if (visibleSports.length) return visibleSports;
+    }
+  } catch {
+    // Storage can be unavailable or contain an invalid value.
+  }
+  return ALL_SPORTS;
+}
+
+function renderSportTabs() {
+  for (const [sport, id] of Object.entries(SPORT_TABS)) {
+    const tab = $(id);
+    if (!tab) continue;
+    const active = state.sport === sport;
+    tab.hidden = !state.visibleSports.includes(sport);
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+  }
+}
+
 function setSport(sport) {
+  if (!state.visibleSports.includes(sport)) sport = state.visibleSports[0];
   state.sport = sport;
   persistSport(sport);
-  document.documentElement.classList.toggle("mlb", sport === "mlb");
-  document.documentElement.classList.toggle("nfl", sport === "nfl");
-  document.documentElement.classList.toggle("cfb", sport === "cfb");
-  document.documentElement.classList.toggle("cbb", sport === "cbb");
-  document.documentElement.classList.toggle("pga", sport === "pga");
+  for (const availableSport of ALL_SPORTS) {
+    document.documentElement.classList.toggle(availableSport, availableSport === sport);
+  }
+  renderSportTabs();
 
-  const tabCbb = $("tabCbb");
-  const tabMlb = $("tabMlb");
-  const tabNfl = $("tabNfl");
-  const tabCfb = $("tabCfb");
-  const tabPga = $("tabPga");
   const isCbb = sport === "cbb";
   const isPga = sport === "pga";
-
-  if (tabCbb) {
-    tabCbb.classList.toggle("active", sport === "cbb");
-    tabCbb.setAttribute("aria-selected", String(sport === "cbb"));
-  }
-  if (tabMlb) {
-    tabMlb.classList.toggle("active", sport === "mlb");
-    tabMlb.setAttribute("aria-selected", String(sport === "mlb"));
-  }
-  if (tabNfl) {
-    tabNfl.classList.toggle("active", sport === "nfl");
-    tabNfl.setAttribute("aria-selected", String(sport === "nfl"));
-  }
-  if (tabCfb) {
-    tabCfb.classList.toggle("active", sport === "cfb");
-    tabCfb.setAttribute("aria-selected", String(sport === "cfb"));
-  }
-  if (tabPga) {
-    tabPga.classList.toggle("active", isPga);
-    tabPga.setAttribute("aria-selected", String(isPga));
-  }
 
   // Show/hide sections
   const pgaSection = $("pgaSection");
@@ -164,11 +172,53 @@ function setSport(sport) {
 }
 
 function wireTabs() {
-  $("tabMlb")?.addEventListener("click", () => setSport("mlb"));
-  $("tabNfl")?.addEventListener("click", () => setSport("nfl"));
-  $("tabCfb")?.addEventListener("click", () => setSport("cfb"));
-  $("tabCbb")?.addEventListener("click", () => setSport("cbb"));
-  $("tabPga")?.addEventListener("click", () => setSport("pga"));
+  for (const [sport, id] of Object.entries(SPORT_TABS)) {
+    $(id)?.addEventListener("click", () => setSport(sport));
+  }
+}
+
+function wireSportPicker() {
+  const dialog = $("sportPicker");
+  const form = $("sportPickerForm");
+  const choices = Array.from(form.querySelectorAll('input[name="sport"]'));
+  const save = $("saveSportPicker");
+  const error = $("sportPickerError");
+
+  function updateValidation() {
+    const hasSport = choices.some((choice) => choice.checked);
+    save.disabled = !hasSport;
+    error.hidden = hasSport;
+  }
+
+  $("chooseSports").addEventListener("click", () => {
+    for (const choice of choices) {
+      choice.checked = state.visibleSports.includes(choice.value);
+    }
+    updateValidation();
+    dialog.showModal();
+  });
+  $("cancelSportPicker").addEventListener("click", () => dialog.close());
+  form.addEventListener("change", updateValidation);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const selected = new FormData(form).getAll("sport");
+    const visibleSports = ALL_SPORTS.filter((sport) => selected.includes(sport));
+    if (!visibleSports.length) return;
+
+    state.visibleSports = visibleSports;
+    try {
+      localStorage.setItem(STORAGE_KEY_VISIBLE_SPORTS, JSON.stringify(visibleSports));
+    } catch {
+      // Apply the selection for the current page if storage is unavailable.
+    }
+
+    dialog.close();
+    if (visibleSports.includes(state.sport)) {
+      renderSportTabs();
+    } else {
+      setSport(visibleSports[0]);
+    }
+  });
 }
 
 // =====================================================
@@ -579,9 +629,13 @@ function liveRemainingSeconds(g) {
   const clockSec = parseClockToSeconds(g.clock);
   if (!Number.isFinite(clockSec)) return Number.POSITIVE_INFINITY;
 
-  const HALF_SEC = 20 * 60;
   const p = Number(g.period || g.status_period || 0);
+  if (state.sport === "nfl" || state.sport === "cfb") {
+    const quartersRemaining = Math.max(0, 4 - Math.max(1, p));
+    return quartersRemaining * 15 * 60 + clockSec;
+  }
 
+  const HALF_SEC = 20 * 60;
   if (p <= 1) return HALF_SEC + clockSec;
   if (p === 2) return clockSec;
 
@@ -775,6 +829,7 @@ function renderCards(games) {
   if (!board) return;
 
   const futureMode = isFutureMode();
+  const isFootball = state.sport === "nfl" || state.sport === "cfb";
   board.innerHTML = "";
 
   if (!games.length) {
@@ -963,26 +1018,27 @@ function renderCards(games) {
     const footer = document.createElement("div");
     footer.className = "footer";
 
-    const thrill = document.createElement("span");
-    const t = Number(g.kp_thrill);
-    let thrillCls = "thrill";
+    if (!isFootball) {
+      const thrill = document.createElement("span");
+      const t = Number(g.kp_thrill);
+      let thrillCls = "thrill";
 
-    if (Number.isFinite(t)) {
-      if (t >= 65) thrillCls += " high";
-      else if (t >= 40) thrillCls += " mid";
-      else thrillCls += " low";
-      thrill.textContent = `Thrill ${t.toFixed(1)}`;
-    } else {
-      thrill.textContent = "Thrill —";
-      thrillCls += " low";
+      if (Number.isFinite(t)) {
+        if (t >= 65) thrillCls += " high";
+        else if (t >= 40) thrillCls += " mid";
+        else thrillCls += " low";
+        thrill.textContent = `Thrill ${t.toFixed(1)}`;
+      } else {
+        thrill.textContent = "Thrill —";
+        thrillCls += " low";
+      }
+
+      thrill.className = thrillCls;
+      footer.appendChild(thrill);
     }
-
-    thrill.className = thrillCls;
 
     const network = document.createElement("span");
     network.textContent = g.network || "";
-
-    footer.appendChild(thrill);
     footer.appendChild(network);
 
     if (stateCls !== "final") {
@@ -993,7 +1049,9 @@ function renderCards(games) {
     if (stateCls === "final") {
       main.replaceChildren(buildCbbFinalScoreboard(g));
     }
-    card.appendChild(main);
+    if (!isFootball || stateCls !== "upcoming") {
+      card.appendChild(main);
+    }
 
     // Show probable starting pitchers for upcoming games when available
     const probDiv = document.createElement("div");
@@ -1929,13 +1987,15 @@ async function loadGames(yyyymmdd = null, silent = false) {
 
   const date_kp = isoFromYYYYMMDD(yyyymmdd);
   const date_espn = yyyymmdd;
+  const sport = state.sport;
 
   if ($("datePicker")) $("datePicker").value = date_kp;
+  const isSelectedView = () => state.sport === sport && $("datePicker")?.value === date_kp;
 
   // ---------------------------
   // MLB
   // ---------------------------
-  if (state.sport === "mlb") {
+  if (sport === "mlb") {
     state.urlsByEventId = {};
     const prevMlbGames = state.mlbGames || [];
 
@@ -1943,9 +2003,10 @@ async function loadGames(yyyymmdd = null, silent = false) {
     try {
       ({ resp, data } = await fetchMlbGames(date_espn));
     } catch (e) {
-      if (!silent) showError(e);
+      if (isSelectedView() && !silent) showError(e);
       return;
     }
+    if (!isSelectedView()) return;
 
     if (!resp.ok) {
       if (!silent) showError(JSON.stringify(data, null, 2));
@@ -1968,34 +2029,37 @@ async function loadGames(yyyymmdd = null, silent = false) {
   // ---------------------------
   // CBB/CFB/NFL (ESPN behavior)
   // ---------------------------
-  if (state.sport === "cbb" || state.sport === "cfb" || state.sport === "nfl") {
+  if (sport === "cbb" || sport === "cfb" || sport === "nfl") {
     // URLs for external deep-links via ESPN as available.
-    state.urlsByEventId = await fetchEspnUrls(date_espn, state.sport);
+    const urlsByEventId = await fetchEspnUrls(date_espn, sport);
+    if (!isSelectedView()) return;
 
     let resp, data;
     try {
-      ({ resp, data } = await fetchGames(date_espn, date_kp, state.sport));
+      ({ resp, data } = await fetchGames(date_espn, date_kp, sport));
     } catch (e) {
-      showError(e);
+      if (isSelectedView() && !silent) showError(e);
       return;
     }
+    if (!isSelectedView()) return;
 
     if (!resp.ok) {
-      showError(JSON.stringify(data, null, 2));
+      if (!silent) showError(JSON.stringify(data, null, 2));
       return;
     }
 
+    state.urlsByEventId = urlsByEventId;
     state.games = Array.isArray(data.games) ? data.games : [];
 
     // Future date mode (drives future-day rendering + CSS)
     const isFuture = data.mode === "future";
     document.documentElement.classList.toggle("future", isFuture);
 
-    const hasLive = state.games.some((g) => String(g.status_state || "").toLowerCase() === "in" || g.status === "live");
-    const isToday = ($("datePicker")?.value || "") === todayIsoLocal();
+    const hasLive = state.games.some(isLiveGame);
+    const isToday = date_kp === todayIsoLocal();
     setPollingMode(!isFuture && isToday ? (hasLive ? "live" : "idle") : "off");
 
-    if (state.sport === "cbb" || state.sport === "cfb") {
+    if (sport === "cbb" || sport === "cfb") {
       buildConferenceOptions();
     }
 
@@ -2093,8 +2157,10 @@ function boot() {
   checkAndHandleVersionUpdate();
   
   wireTabs();
+  wireSportPicker();
   wireSorting();
   wireFilters();
+  state.visibleSports = getPersistedVisibleSports();
 
   const isExistingTab = sessionStorage.getItem("sportsSlate_session_init") === "true";
   if (!isExistingTab) {
@@ -2102,31 +2168,22 @@ function boot() {
   }
 
   let initialSport = "mlb";
-  let initialDate = "";
 
   if (isExistingTab) {
-    const persistedSport = getPersistedSport();
-    if (persistedSport && ["mlb", "cbb", "nfl", "cfb", "pga"].includes(persistedSport)) {
-      initialSport = persistedSport;
-    }
+    initialSport = getPersistedSport() || initialSport;
 
     const persistedDate = getPersistedDate();
     if (persistedDate && $("datePicker")) {
-      initialDate = persistedDate;
       $("datePicker").value = persistedDate;
     }
   } else {
-    // New tab: force current MLB today (don't use persisted values from other tabs)
-    initialSport = "mlb";
-    const { yyyy, mm, dd } = todayParts();
-    initialDate = `${yyyy}-${mm}-${dd}`;
+    const initialDate = todayIsoLocal();
     if ($("datePicker")) {
       $("datePicker").value = initialDate;
     }
     persistDate(initialDate);
   }
 
-  state.sport = initialSport;
   setSport(initialSport);
 }
 

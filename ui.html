@@ -23,14 +23,34 @@
       <h1 class="page-title">Today’s Sports Slate</h1>
     </header>
 
-    <!-- Sport tabs -->
-    <div class="tabs" role="tablist" aria-label="Sport tabs">
-      <button id="tabMlb" class="tab active" type="button" role="tab" aria-selected="true">MLB</button>
-      <button id="tabNfl" class="tab" type="button" role="tab" aria-selected="false">NFL</button>
-      <button id="tabCfb" class="tab" type="button" role="tab" aria-selected="false">CFB</button>
-      <button id="tabCbb" class="tab" type="button" role="tab" aria-selected="false">CBB</button>
-      <button id="tabPga" class="tab" type="button" role="tab" aria-selected="false">PGA</button>
+    <div class="sports-nav">
+      <div class="tabs" role="tablist" aria-label="Sport tabs">
+        <button id="tabMlb" class="tab active" type="button" role="tab" aria-selected="true">MLB</button>
+        <button id="tabNfl" class="tab" type="button" role="tab" aria-selected="false">NFL</button>
+        <button id="tabCfb" class="tab" type="button" role="tab" aria-selected="false">CFB</button>
+        <button id="tabCbb" class="tab" type="button" role="tab" aria-selected="false">CBB</button>
+        <button id="tabPga" class="tab" type="button" role="tab" aria-selected="false">PGA</button>
+      </div>
+      <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog">Choose sports</button>
     </div>
+
+    <dialog id="sportPicker" class="sport-picker" aria-labelledby="sportPickerTitle">
+      <form id="sportPickerForm" method="dialog">
+        <h2 id="sportPickerTitle">Sports to show</h2>
+        <div class="sport-picker-options">
+          <label><input type="checkbox" name="sport" value="mlb" autofocus> MLB</label>
+          <label><input type="checkbox" name="sport" value="nfl"> NFL</label>
+          <label><input type="checkbox" name="sport" value="cfb"> College football</label>
+          <label><input type="checkbox" name="sport" value="cbb"> College basketball</label>
+          <label><input type="checkbox" name="sport" value="pga"> PGA Tour</label>
+        </div>
+        <p id="sportPickerError" class="sport-picker-error" role="status" hidden>Choose at least one sport.</p>
+        <div class="sport-picker-actions">
+          <button id="cancelSportPicker" class="secondary" type="button">Cancel</button>
+          <button id="saveSportPicker" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- Integrated status + controls (low key, single row) -->
     <div class="row" style="align-items:center;">

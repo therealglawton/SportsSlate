@@ -121,7 +121,7 @@ def _attach_conf_fields(out_game: dict, e: dict) -> dict:
 # ----------------------------
 # Builders
 # ----------------------------
-def espn_only_games(date_espn: str, sport: str = "cbb") -> dict:
+def espn_only_games(date_espn: str, sport: str = "cbb", *, future: bool = False) -> dict:
     espn_games = parse_games(fetch_scoreboard(date_espn, sport))
     games = []
     for e in espn_games:
@@ -158,14 +158,18 @@ def espn_only_games(date_espn: str, sport: str = "cbb") -> dict:
         _attach_conf_fields(g, e)
         games.append(g)
 
-    return {
+    result = {
         "date_espn": date_espn,
         "date_kp": kp_date(date_espn),
         "count": len(games),
         "games": games,
-        "mode": "future",
-        "warning": "Future date: KenPom data is not available until game day.",
     }
+    if future:
+        result["mode"] = "future"
+        if sport == "cbb":
+            result["warning"] = "Future date: KenPom data is not available until game day."
+
+    return result
 
 
 def merge_strict(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
@@ -271,12 +275,9 @@ def merge_lenient(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
 
 
 def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
-    # For CFB and NFL we only use ESPN scoreboard data (no KenPom merge exists)
-    if sport in ("cfb", "nfl"):
-        return espn_only_games(date_espn, sport)
-
-    if is_future_yyyymmdd_eastern(date_espn):
-        return espn_only_games(date_espn, sport)
+    future = is_future_yyyymmdd_eastern(date_espn)
+    if sport in ("cfb", "nfl") or future:
+        return espn_only_games(date_espn, sport, future=future)
 
     # strict then fallback to lenient (same as your current behavior)
     try:
