@@ -5,7 +5,10 @@ from typing import Any, Dict, List, Optional
 import requests
 from fastapi import HTTPException
 
+from services.espn_analytics import latest_win_probability, matchup_predictor
+from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
+from utils.dates import today_yyyymmdd_eastern
 
 SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard"
 SUMMARY_URL = "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary"
@@ -386,26 +389,46 @@ def _fetch_summary_for_event(event_id: str, timeout: int = 12) -> Optional[Dict[
         player_name_by_id = _player_name_map_from_summary(j)
         found_probables = _find_probables_in_obj(j)
         found_live = _live_from_situation(j.get("situation"), player_name_by_id=player_name_by_id)
-        header_comp = ((j.get("header") or {}).get("competitions") or [{}])[0]
-        found_decisions = _extract_decisions_from_status((header_comp or {}).get("status") or {})
+        header_comp = ((j.get("header") or {}).get("competitions") or [{}])[0] or {}
+        status = header_comp.get("status") or {}
+        status_type = status.get("type") or {}
+        pregame = is_pregame(status_type)
+        found_decisions = _extract_decisions_from_status(status)
+        odds = (
+            read_pregame_odds(j.get("pickcenter") or [], header_comp.get("competitors") or [])
+            if pregame else None
+        )
+        predictor = matchup_predictor(j) if pregame else None
+        probability = latest_win_probability(j) if status_type.get("state") == "in" else None
 
         # ESPN occasionally omits situation.pitcher mid-inning; infer from active pitching boxscore.
         if found_live is not None and not (found_live.get("pitcher") or {}).get("name"):
-            status_detail = ((header_comp or {}).get("status") or {}).get("type", {}).get("detail")
+            status_detail = (status.get("type") or {}).get("detail")
             inning_half = found_live.get("inning_half") or _inning_half_from_text(status_detail)
             inferred_pitcher = _infer_pitcher_from_summary(j, inning_half)
             if inferred_pitcher:
                 found_live["pitcher"] = inferred_pitcher
 
-        if found_probables.get("home") or found_probables.get("away") or _has_live_essentials(found_live) or found_decisions:
+        if (found_probables.get("home") or found_probables.get("away") or _has_live_essentials(found_live)
+                or found_decisions or odds or predictor or probability):
             return {
                 "probables": found_probables,
                 "live": found_live,
                 "decisions": found_decisions,
+                "pregame_odds": odds,
+                "matchup_predictor": predictor,
+                "win_probability": probability,
             }
     except Exception:
         return None
     return None
+
+def get_mlb_game_summary(event_id: str, ttl: int, timeout: int = 2) -> dict | None:
+    return snapshots.get(
+        ("mlb-summary", event_id, ttl),
+        lambda: _fetch_summary_for_event(event_id, timeout=timeout),
+        ttl,
+    ).data
 
 def get_mlb_scoreboard_snapshot(date_yyyymmdd: str, timeout: int = 8) -> Snapshot:
     def fetch():
@@ -432,6 +455,7 @@ def get_mlb_games(
     data = scoreboard if scoreboard is not None else get_mlb_scoreboard_snapshot(date_yyyymmdd, timeout).data
 
     out: List[Dict[str, Any]] = []
+    today = date_yyyymmdd == today_yyyymmdd_eastern()
     # First pass: parse scoreboard JSON and collect events needing summary fallback
     need_summary: Dict[int, tuple[str, int]] = {}
     for ev in data.get("events", []) or []:
@@ -512,6 +536,8 @@ def get_mlb_games(
                     away_probable = parsed
 
         # Defer summary lookups to a batched/parallel step to avoid serial network requests
+        pregame = is_pregame(st_type)
+        odds = read_pregame_odds(comp.get("odds"), competitors) if pregame else None
         if use_summary_fallback and event_id:
             is_between_innings = any(x in detail.lower() for x in ("middle", "end"))
             missing_live_detail = (
@@ -522,7 +548,7 @@ def get_mlb_games(
             )
             if state == "in" and missing_live_detail:
                 need_summary[len(out)] = (str(event_id), 4)
-            elif state == "pre" and (not home_probable or not away_probable):
+            elif pregame and (not home_probable or not away_probable or (today and not odds)):
                 need_summary[len(out)] = (str(event_id), 60)
             elif state == "post" and not decisions:
                 need_summary[len(out)] = (str(event_id), 300)
@@ -537,6 +563,7 @@ def get_mlb_games(
             "url": mlb_game_url(str(event_id) if event_id is not None else None),
             "startTime": start_time,
             "state": state,          # pre / in / post
+            "status_name": st_type.get("name"),
             "status": detail,        # "Final", "Scheduled", etc.
             "home": home,
             "away": away,
@@ -546,6 +573,8 @@ def get_mlb_games(
             "away_probable": away_probable,
             "decisions": decisions,
         })
+        if odds:
+            out[-1]["pregame_odds"] = odds
 
     # If we need to enrich some events with summary lookups, do that in parallel
     if need_summary:
@@ -554,12 +583,7 @@ def get_mlb_games(
 
             def _fetch_wrap(idx, eid, ttl):
                 try:
-                    summary = snapshots.get(
-                        ("mlb-summary", eid, ttl),
-                        lambda: _fetch_summary_for_event(eid, timeout=min(timeout, 2)),
-                        ttl,
-                    )
-                    return idx, summary.data
+                    return idx, get_mlb_game_summary(eid, ttl, timeout=min(timeout, 2))
                 except Exception:
                     return idx, None
 
@@ -582,6 +606,8 @@ def get_mlb_games(
                         cur["away_probable"] = fb_prob.get("away")
                     if cur.get("state") == "post" and not cur.get("decisions") and fb.get("decisions"):
                         cur["decisions"] = fb.get("decisions")
+                    if cur["state"] == "pre" and not cur.get("pregame_odds") and fb.get("pregame_odds"):
+                        cur["pregame_odds"] = fb["pregame_odds"]
                     if cur.get("state") == "in":
                         cur_live = cur.get("live") or {}
                         fb_live = fb.get("live") or {}

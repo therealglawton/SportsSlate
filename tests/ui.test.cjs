@@ -154,6 +154,39 @@ test("game overlays keep the selected game through a failed refresh and stop aft
   assert.deepEqual(data.periods, ["H2", "OT", "2OT"]);
 });
 
+test("ESPN percentages follow the selected game from pregame through final", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(String.raw`
+    (async () => {
+      const selection = {
+        sport: "nfl", eventId: "123", date: "2025-11-15",
+        game: { status_state: "pre" }, matchupPredictor: null, winProbability: null,
+      };
+      const views = [];
+      activeGameDetails = selection;
+      renderGameDetails = (_, status) => {
+        views.push([selection.matchupPredictor?.home ?? null, selection.winProbability?.home ?? null, status]);
+      };
+      syncPollingTimer = () => {};
+      const responses = [
+        { game: { status_state: "pre" }, matchup_predictor: { home: 55, away: 45 } },
+        { game: { status_state: "in" }, win_probability: { home: 71, away: 29, tie: 0 } },
+        { game: { status_state: "in" }, win_probability: { home: 39, away: 61, tie: 0 } },
+        { game: { status_state: "in" }, win_probability: null },
+        { game: { status_state: "post" }, win_probability: null },
+      ];
+      fetchScoreData = async () => responses.shift();
+      while (responses.length) await refreshGameDetails(true);
+      return JSON.stringify(views);
+    })()
+  `, context);
+  const views = JSON.parse(result);
+  assert.deepEqual(views.map((view) => view.slice(0, 2)), [
+    [55, null], [null, 71], [null, 39], [null, 39], [null, null],
+  ]);
+  assert.match(views[3][2], /out of date/);
+});
+
 test("closing a game ignores its pending details response", async () => {
   const context = loadUi();
   const count = await vm.runInContext(String.raw`

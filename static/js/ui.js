@@ -888,6 +888,7 @@ function renderCards(games) {
   if (!board) return;
 
   const focusKey = focusedGameDetailsKey(board);
+  const date = $("datePicker")?.value || todayIsoLocal();
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
   const isNba = state.sport === "nba";
@@ -906,14 +907,7 @@ function renderCards(games) {
   for (const g of games) {
     const card = document.createElement("article");
     card.className = "game-card";
-    const details = document.createElement("button");
-    details.type = "button";
-    details.className = "game-card-details-trigger";
-    details.setAttribute("aria-label", "Game details for " + gameDetailsTitle(g));
-    if (bindGameDetails(details, state.sport, $("datePicker")?.value || todayIsoLocal(), g)) {
-      card.classList.add("has-game-details");
-      card.appendChild(details);
-    }
+    addGameDetailsTrigger(card, state.sport, date, g);
 
     // Default game state classes (used by your existing CSS)
     let stateCls = "upcoming";
@@ -1013,6 +1007,7 @@ function renderCards(games) {
 
         card.appendChild(head);
         card.appendChild(matchup);
+        appendPregameSpread(card, state.sport, g);
         card.appendChild(meta);
 
         board.appendChild(card);
@@ -1040,6 +1035,7 @@ function renderCards(games) {
 
       card.appendChild(badge);
       card.appendChild(matchup);
+      appendPregameSpread(card, state.sport, g);
       card.appendChild(meta);
 
       board.appendChild(card);
@@ -1105,6 +1101,7 @@ function renderCards(games) {
       probDiv.textContent = `Probables: ${awayLabel} vs ${homeLabel}`;
       card.appendChild(probDiv);
     }
+    appendPregameSpread(card, state.sport, g);
     card.appendChild(footer);
 
     board.appendChild(card);
@@ -1465,6 +1462,8 @@ function renderMlbCards(games) {
   const board = $("cardBoard");
   if (!board) return;
 
+  const focusKey = focusedGameDetailsKey(board);
+  const date = $("datePicker")?.value || todayIsoLocal();
   const sorted = [...(games || [])].sort((a, b) => {
     const rankA = isMlbPostponedGame(a)
       ? 3
@@ -1500,6 +1499,7 @@ function renderMlbCards(games) {
     board.style.display = "block";
     const tbl = $("tbl");
     if (tbl) tbl.style.display = "none";
+    restoreGameDetailsFocus(focusKey);
     return;
   }
 
@@ -1522,13 +1522,22 @@ function renderMlbCards(games) {
     const matchup = document.createElement("div");
     matchup.className = "matchup";
     const href = mlbHrefFromGame(g);
+    const channelText = channelTextFromGame(g);
+    const detailsGame = {
+      event_id: g.id, url: href, away, home,
+      away_full_name: g.away?.name, home_full_name: g.home?.name,
+      away_score: g.away?.score, home_score: g.home?.score,
+      status_state: g.state, status_name: g.status_name, status_detail: g.status,
+      start_utc: g.startTime, network: channelText, pregame_odds: g.pregame_odds,
+    };
+    const opensDetails = !isPostponed && addGameDetailsTrigger(card, "mlb", date, detailsGame);
     const awayToken = buildMlbTeamWithLogo(g.away, "mlb-team-with-logo", "mlb-team-label");
     const homeToken = buildMlbTeamWithLogo(g.home, "mlb-team-with-logo", "mlb-team-label");
     const sep = document.createElement("span");
     sep.className = "mlb-matchup-sep";
     sep.textContent = " @ ";
 
-    if (href) {
+    if (href && !opensDetails) {
       const a = document.createElement("a");
       a.href = href;
       a.target = "_blank";
@@ -1548,7 +1557,6 @@ function renderMlbCards(games) {
 
     const main = document.createElement("div");
     main.className = "main";
-    const channelText = channelTextFromGame(g);
 
     if (isFinal && g.away?.score != null && g.home?.score != null) {
       // Finished game: show final + scoreboard (logos in line)
@@ -1576,6 +1584,7 @@ function renderMlbCards(games) {
     }
     card.appendChild(status);
     card.appendChild(main);
+    if (!isPostponed) appendPregameSpread(card, "mlb", detailsGame);
 
     // Live details block
     if (g.state === "in") {
@@ -1723,6 +1732,7 @@ function renderMlbCards(games) {
   }
 
   board.style.display = "grid";
+  restoreGameDetailsFocus(focusKey);
 
   const tbl = $("tbl");
   if (tbl) tbl.style.display = "none";
@@ -1994,9 +2004,10 @@ function renderLiveSlate(data) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "game-card live-now-card " + (live.length ? "live" : "upcoming");
-    const opensDetails = bindGameDetails(card, game.sport, game.date, {
+    const detailsGame = {
       ...game, event_id: game.id, status_state: game.state, status_detail: game.detail, start_utc: game.start,
-    });
+    };
+    const opensDetails = bindGameDetails(card, game.sport, game.date, detailsGame);
     if (!opensDetails) {
       card.addEventListener("click", () => {
         setSport(game.sport, game.sport === "pga" && live.length ? "" : game.date);
@@ -2022,6 +2033,7 @@ function renderLiveSlate(data) {
       score.textContent = game.away_score + "–" + game.home_score;
       card.appendChild(score);
     }
+    appendPregameSpread(card, game.sport, detailsGame);
     if (game.network) {
       const network = document.createElement("span");
       network.className = "live-now-network";

@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import HTTPException
 
 from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
-from services.mlb_espn import get_mlb_scoreboard_snapshot
+from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
 from services.pga_espn import get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
@@ -64,14 +64,17 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "home": game["home"],
                 "away_full_name": game["away_full_name"],
                 "home_full_name": game["home_full_name"],
-                "url": espn_game_url(game["event_id"], sport) if sport != "mlb" else "",
+                "url": mlb_game_url(game["event_id"]) if sport == "mlb" else espn_game_url(game["event_id"], sport),
                 "state": game["status_state"],
+                "status_name": game["status_name"],
                 "detail": game["status_detail"],
                 "start": game["start_utc"],
                 "away_score": game["away_score"],
                 "home_score": game["home_score"],
                 "network": game["network"],
             })
+            if "pregame_odds" in game:
+                cards[-1]["pregame_odds"] = game["pregame_odds"]
 
     excluded = {"STATUS_CANCELED", "STATUS_CANCELLED", "STATUS_POSTPONED"}
     excluded_ids = {
@@ -152,6 +155,18 @@ def get_live_slate(sports: list[Sport], selected_date: date, *, now: datetime | 
 
         unique = {(card["sport"], card["id"]): card for card in upcoming}
         upcoming = sorted(unique.values(), key=lambda card: _start_time(card["start"]))[:UPCOMING_LIMIT]
+
+        if "mlb" not in stale:
+            today = now.astimezone(TZ).date().isoformat()
+            mlb_summaries = [
+                (card, pool.submit(get_mlb_game_summary, str(card["id"]), 60))
+                for card in upcoming
+                if card["sport"] == "mlb" and card["date"] == today and not card.get("pregame_odds")
+            ]
+            for card, summary in mlb_summaries:
+                odds = (summary.result() or {}).get("pregame_odds")
+                if odds:
+                    card["pregame_odds"] = odds
 
     return {
         "date": selected_date.isoformat(),

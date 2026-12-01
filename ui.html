@@ -160,8 +160,9 @@
       <div id="gameDetailsScore" class="game-details-score" role="group" aria-label="Score">
         <div id="gameDetailsPeriods" class="game-details-periods"></div>
       </div>
-      <div class="game-details-navigation">
+      <div id="gameDetailsNavigation" class="game-details-navigation">
         <nav class="game-details-sections" aria-label="Game details sections">
+          <button type="button" data-game-section="pregame" aria-controls="gameDetailsPregamePanel" aria-pressed="false" hidden>Pregame</button>
           <button type="button" data-game-section="plays" aria-controls="gameDetailsPlayPanel" aria-pressed="true">Plays</button>
           <button type="button" data-game-section="stats" aria-controls="gameDetailsStatsPanel" aria-pressed="false">Stats</button>
         </nav>
@@ -173,6 +174,8 @@
       </div>
       <div id="gameDetailsBody" class="game-details-body">
         <p id="gameDetailsStatus" class="game-details-status muted" role="status" hidden></p>
+        <div id="gameDetailsWinProbability" hidden></div>
+        <section id="gameDetailsPregamePanel" aria-label="Pregame details" hidden></section>
         <div id="gameDetailsPlayPanel" class="game-details-play-panel">
           <section id="gameDetailsField" aria-label="Football situation" hidden></section>
           <section id="gameDetailsPlays" class="game-details-plays" aria-labelledby="gameDetailsPlaysTitle" hidden>

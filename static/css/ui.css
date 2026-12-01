@@ -396,6 +396,23 @@ html.future td.thrill {
   background: linear-gradient(to right, rgba(220,38,38,.06), #fff 30%);
 }
 
+.game-card-pregame-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-card-pregame-line strong { color: #111827; }
+
 .game-card.has-game-details {
   position: relative;
 }
@@ -464,6 +481,7 @@ html.future td.thrill {
 }
 
 .game-details-header {
+  grid-row: 1;
   border-bottom: 1px solid var(--border);
 }
 
@@ -496,6 +514,7 @@ html.future td.thrill {
 }
 
 .game-details-body {
+  grid-row: 4;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -508,6 +527,7 @@ html.future td.thrill {
 }
 
 .game-details-score {
+  grid-row: 2;
   padding: 8px 16px;
 }
 
@@ -557,7 +577,12 @@ html.future td.thrill {
 }
 
 .game-details-navigation {
+  grid-row: 3;
   border-bottom: 1px solid var(--border);
+}
+
+.game-details-score[hidden] + .game-details-navigation {
+  padding-top: 8px;
 }
 
 .game-details-sections {
@@ -631,6 +656,99 @@ html.future td.thrill {
 .game-details-periods .game-details-total { font-size: 17px; font-weight: 800; }
 .game-details-periods .game-details-period-current { background: #eff6ff; }
 
+.game-details-odds-table th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.game-details-odds-table td {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.game-details-odds-table small {
+  display: block;
+  color: #475569;
+  font-weight: 400;
+}
+
+.game-details-odds-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  padding: 9px;
+  margin-top: 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-details-odds-note { margin: 9px 0 0; }
+
+.game-details-probability {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+#gameDetailsPregamePanel .game-details-probability:not(:last-child) { margin-bottom: 14px; }
+
+.game-details-probability-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  color: #475569;
+  font-size: 12px;
+}
+
+.game-details-probability-header h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.game-details-probability-labels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  margin: 10px 0 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.game-details-probability-labels div:last-child { text-align: right; }
+
+.game-details-probability-labels strong {
+  display: block;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-details-probability-bar {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+
+.game-details-probability-bar span { flex-basis: 0; }
+.game-details-probability-bar .probability-away { background: #2563eb; }
+.game-details-probability-bar .probability-home { background: #0f766e; }
+.game-details-probability-bar .probability-tie { background: #94a3b8; }
+
+.game-details-probability-tie {
+  margin: 5px 0 0;
+  color: #475569;
+  text-align: center;
+  font-size: 12px;
+}
+
 .game-details-team-stats th, .game-details-team-stats td {
   text-align: center;
 }
@@ -689,7 +807,10 @@ html.future td.thrill {
 }
 
 .game-details-plays li .muted { font-size: 12px; }
-.game-details-footer { border-top: 1px solid var(--border); }
+.game-details-footer {
+  grid-row: 5;
+  border-top: 1px solid var(--border);
+}
 .game-details-footer a { color: #1d4ed8; font-size: 13px; font-weight: 700; }
 
 @media (max-width: 640px) {

@@ -6,7 +6,7 @@ from unittest.mock import Mock, call, patch
 
 from fastapi import HTTPException
 
-from services import build, espn, game_details, mlb_espn, pga_espn, slate
+from services import build, espn, espn_analytics, game_details, mlb_espn, pga_espn, slate
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -177,6 +177,7 @@ class GameDetailsTests(unittest.TestCase):
         summary_response = Mock()
         summary_response.json.return_value = {
             "plays": [{"text": "Makes a layup", "period": {"number": 5}, "scoringPlay": True}],
+            "winprobability": [{"homeWinPercentage": 0.4}, {"homeWinPercentage": 0.57}],
             "boxscore": {
                 "teams": [{"team": {"id": "1"}, "statistics": [
                     {"name": "assists", "label": "Assists", "displayValue": "19"},
@@ -209,6 +210,8 @@ class GameDetailsTests(unittest.TestCase):
         self.assertEqual(overlay["url"], "https://www.espn.com/nba/game?gameId=123")
         self.assertEqual([score["period"] for score in overlay["period_scores"]], [1, 2, 3, 4, 5])
         self.assertEqual(details["plays"][0]["period"], 5)
+        self.assertEqual(details["win_probability"], {"away": 43, "home": 57, "tie": 0})
+        self.assertIsNone(details["matchup_predictor"])
         self.assertEqual(details["box_score"]["team"][0], {"label": "Assists", "away": "19"})
         self.assertEqual(details["box_score"]["players"]["home"][0]["rows"][0]["values"], ["25"])
 
@@ -221,7 +224,9 @@ class GameDetailsTests(unittest.TestCase):
         with (
             patch.object(game_details, "get_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)),
             patch.object(game_details, "snapshots", SnapshotCache()),
-            patch.object(game_details, "_fetch_game_summary", return_value={"plays": plays, "box_score": {}}),
+            patch.object(game_details, "_fetch_game_summary", return_value={
+                "plays": plays, "box_score": {}, "win_probability": {"home": 100, "away": 0, "tie": 0},
+            }),
         ):
             result = game_details.get_game_details("cbb", "123", self.day)
         self.assertEqual(result["game"]["status_state"], "post")
@@ -231,6 +236,7 @@ class GameDetailsTests(unittest.TestCase):
             {"period": 3, "away": 12, "home": 10},
         ])
         self.assertEqual(result["plays"], plays)
+        self.assertIsNone(result["win_probability"])
         self.assertIn("mens-college-basketball", result["game"]["url"])
 
     def test_football_keeps_situation_when_optional_plays_fail(self):
@@ -263,13 +269,51 @@ class GameDetailsTests(unittest.TestCase):
         event = game("123", "pre")
         with (
             patch.object(game_details, "get_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(game_details, "_fetch_espn_summary", return_value={
+                "predictor": {"homeTeam": {"gameProjection": "53.7"}, "awayTeam": {"gameProjection": "45.9"}},
+            }),
             patch.object(game_details, "_fetch_game_summary") as summary,
         ):
             result = game_details.get_game_details("nfl", "123", self.day)
         self.assertEqual(result["game"]["status_state"], "pre")
         self.assertIsNone(result["plays"])
         self.assertIsNone(result["box_score"])
+        self.assertEqual(result["matchup_predictor"], {"away": 45.9, "home": 53.7})
+        self.assertIsNone(result["win_probability"])
         summary.assert_not_called()
+
+    def test_win_probability_uses_latest_valid_point_and_preserves_ties(self):
+        data = {"winprobability": [
+            {"homeWinPercentage": 0.52},
+            {"homeWinPercentage": 0.6, "tiePercentage": 0.017},
+            {"homeWinPercentage": 1, "tiePercentage": 0.03},
+            {"homeWinPercentage": "NaN"},
+        ]}
+        self.assertEqual(espn_analytics.latest_win_probability(data), {"home": 60, "away": 38.3, "tie": 1.7})
+        self.assertEqual(espn_analytics.latest_win_probability({"winprobability": [{"homeWinPercentage": 0}]}), {
+            "home": 0, "away": 100, "tie": 0,
+        })
+        self.assertIsNone(espn_analytics.matchup_predictor({"predictor": {"homeTeam": {"gameProjection": "20.5"}}}))
+
+    def test_mlb_live_probability_reuses_the_existing_summary_cache(self):
+        event = game("123", "in")
+        competition = event["competitions"][0]
+        response = Mock()
+        response.json.return_value = {
+            "header": {"competitions": [competition]},
+            "winprobability": [{"homeWinPercentage": 0.57}, {"homeWinPercentage": 0.7}],
+        }
+        with (
+            patch.object(mlb_espn, "snapshots", SnapshotCache()),
+            patch.object(mlb_espn.requests, "get", return_value=response) as request,
+            patch.object(game_details, "get_mlb_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)),
+        ):
+            mlb_espn.get_mlb_game_summary("123", ttl=4)
+            result = game_details.get_game_details("mlb", "123", self.day)
+        request.assert_called_once()
+        self.assertEqual(result["win_probability"], {"home": 70, "away": 30, "tie": 0})
+        self.assertIsNone(result["matchup_predictor"])
 
     def test_box_score_matches_team_ids_and_keeps_zero_values(self):
         payload = {
@@ -318,6 +362,89 @@ class GameDetailsTests(unittest.TestCase):
         players = game_details._player_stats(box, {"21": "away"})["away"]
         self.assertEqual([group["name"] for group in players], ["Passing", "Rushing"])
         self.assertEqual(players[1]["rows"][0], {"name": "Runner", "values": ["7"]})
+
+
+class PregameOddsTests(unittest.TestCase):
+    day = date(2025, 11, 15)
+    book = {
+        "details": "DET -171",
+        "provider": {"displayName": "Example book"},
+        "moneyline": {"home": {"close": {"odds": "-171"}}, "away": {"close": {"odds": "+145"}}},
+        "pointSpread": {
+            "home": {"close": {"line": "-1.5", "odds": "+120"}, "open": {"line": "-2.5"}},
+            "away": {"close": {"line": "+1.5", "odds": "-145"}},
+        },
+        "total": {"over": {"close": {"line": "o8", "odds": "-110"}}, "under": {"close": {"line": "u8", "odds": "EVEN"}}},
+    }
+
+    def test_line_and_game_details_use_the_same_book_before_start(self):
+        event = game("123", "pre")
+        event["competitions"][0]["odds"] = [self.book]
+        snapshot = Snapshot({"events": [event]}, 123)
+        with (
+            patch.object(build, "get_scoreboard_snapshot", return_value=snapshot),
+            patch.object(slate, "_scoreboard", return_value=snapshot),
+            patch.object(game_details, "get_scoreboard_snapshot", return_value=snapshot),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(game_details, "_fetch_pregame_details", return_value={
+                "matchup_predictor": {"away": 46, "home": 54},
+            }) as pregame,
+        ):
+            card, = build.build_games_for_date("20251115", self.day.isoformat(), "nba")["games"]
+            slate_card, = slate.get_live_slate(
+                ["nba"], self.day, now=datetime(2025, 11, 15, 17, tzinfo=timezone.utc)
+            )["upcoming"]
+            details = game_details.get_game_details("nba", "123", self.day)
+        pregame.assert_called_once()
+        odds = card["pregame_odds"]
+        self.assertEqual(slate_card["pregame_odds"], odds)
+        self.assertEqual(details["game"]["pregame_odds"], odds)
+        self.assertEqual(details["matchup_predictor"], {"away": 46, "home": 54})
+        self.assertEqual(odds["spread_label"], "DET -1.5")
+        self.assertEqual(odds["away"], {"moneyline": 145, "spread": 1.5, "spread_price": -145})
+        self.assertEqual(odds["home"]["moneyline"], -171)
+        self.assertEqual((odds["total"], odds["over_price"], odds["under_price"]), (8, -110, 100))
+
+    def test_mlb_reuses_summary_odds_when_the_scoreboard_has_no_line(self):
+        event = game("123", "pre")
+        competition = event["competitions"][0]
+        snapshot = Snapshot({"events": [event]}, 123)
+        response = Mock()
+        response.json.return_value = {
+            "header": {"competitions": [competition]},
+            "pickcenter": [self.book],
+            "predictor": {"awayTeam": {"gameProjection": "38.2"}, "homeTeam": {"gameProjection": "61.8"}},
+        }
+        with (
+            patch.object(mlb_espn, "snapshots", SnapshotCache()),
+            patch.object(mlb_espn.requests, "get", return_value=response) as request,
+            patch.object(game_details, "get_mlb_scoreboard_snapshot", return_value=snapshot),
+            patch.object(slate, "_scoreboard", return_value=snapshot),
+        ):
+            card, = mlb_espn.get_mlb_games("20251115", scoreboard=snapshot.data)
+            details = game_details.get_game_details("mlb", "123", self.day)
+            slate_card, = slate.get_live_slate(
+                ["mlb"], self.day, now=datetime(2025, 11, 15, 17, tzinfo=timezone.utc)
+            )["upcoming"]
+        request.assert_called_once()
+        self.assertEqual(details["game"]["pregame_odds"], card["pregame_odds"])
+        self.assertEqual(slate_card["pregame_odds"], card["pregame_odds"])
+        self.assertEqual(details["game"]["pregame_odds"]["spread_label"], "DET -1.5")
+        self.assertIn("/mlb/game/", details["game"]["url"])
+        self.assertEqual(details["matchup_predictor"], {"away": 38.2, "home": 61.8})
+
+    def test_live_final_and_postponed_games_discard_odds(self):
+        for state, name in (("in", "STATUS_IN_PROGRESS"), ("post", "STATUS_FINAL"), ("pre", "STATUS_POSTPONED")):
+            with self.subTest(state=state, name=name):
+                event = game("123", state)
+                competition = event["competitions"][0]
+                competition["status"]["type"]["name"] = name
+                competition["odds"] = [self.book]
+                raw = {"events": [event]}
+                parsed, = espn.parse_games(raw)
+                mlb_card, = mlb_espn.get_mlb_games("20251115", scoreboard=raw, use_summary_fallback=False)
+                self.assertNotIn("pregame_odds", parsed)
+                self.assertNotIn("pregame_odds", mlb_card)
 
 
 class LiveSlateTests(unittest.TestCase):

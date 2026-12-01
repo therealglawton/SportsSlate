@@ -6,9 +6,12 @@ import requests
 from fastapi import HTTPException
 
 from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games
+from services.espn_analytics import latest_win_probability, matchup_predictor
+from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
+from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import snapshots
 
-GameSport = Literal["nfl", "cfb", "cbb", "nba"]
+GameSport = Literal["nfl", "cfb", "cbb", "nba", "mlb"]
 logger = logging.getLogger(__name__)
 RECENT_PLAY_LIMIT = 6
 
@@ -56,17 +59,28 @@ def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
     return recent
 
 
-def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> dict:
+def _fetch_espn_summary(sport: GameSport, event_id: str) -> dict:
     league_url = ESPN_SCOREBOARD_URLS[sport].removesuffix("/scoreboard")
     response = requests.get(f"{league_url}/summary", params={"event": event_id}, timeout=2)
     response.raise_for_status()
-    payload = response.json()
+    return response.json()
+
+
+def _summary_status(payload: dict) -> dict:
+    header = ((payload.get("header") or {}).get("competitions") or [{}])[0] or {}
+    return (header.get("status") or {}).get("type") or {}
+
+
+def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> dict:
+    payload = _fetch_espn_summary(sport, event_id)
     boxscore = payload.get("boxscore")
     if not isinstance(boxscore, dict):
         boxscore = {}
+    state = _summary_status(payload).get("state")
     return {
         "plays": _recent_plays(payload, sport),
         "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id)},
+        "win_probability": latest_win_probability(payload) if state in ("in", None) else None,
     }
 
 
@@ -135,8 +149,20 @@ def _player_stats(boxscore: dict, side_by_id: dict) -> dict:
     return players
 
 
+def _fetch_pregame_details(sport: GameSport, event_id: str, competitors: list[dict]) -> dict:
+    payload = _fetch_espn_summary(sport, event_id)
+    status = _summary_status(payload)
+    if status and not is_pregame(status):
+        return {}
+    return {
+        "pregame_odds": read_pregame_odds(payload.get("pickcenter") or [], competitors),
+        "matchup_predictor": matchup_predictor(payload),
+    }
+
+
 def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
-    scoreboard = get_scoreboard_snapshot(game_date.strftime("%Y%m%d"), sport)
+    date_key = game_date.strftime("%Y%m%d")
+    scoreboard = get_mlb_scoreboard_snapshot(date_key) if sport == "mlb" else get_scoreboard_snapshot(date_key, sport)
     raw = next((event for event in scoreboard.data["events"] if str(event.get("id")) == event_id), None)
     games = parse_games({"events": [raw]}, football=sport in ("nfl", "cfb")) if raw else []
     if not games:
@@ -145,17 +171,39 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     game = games[0]
     competition = raw["competitions"][0]
     status_type = (competition.get("status") or {}).get("type") or {}
-    game["status_name"] = status_type.get("name")
-    game["url"] = espn_game_url(event_id, sport)
+    game["url"] = mlb_game_url(event_id) if sport == "mlb" else espn_game_url(event_id, sport)
     game["period_scores"] = _period_scores(competition)
-    for competitor in competition.get("competitors") or []:
+    competitors = competition.get("competitors") or []
+    for competitor in competitors:
         side = competitor.get("homeAway")
         if side in ("away", "home"):
             game[f"{side}_abbr"] = (competitor.get("team") or {}).get("abbreviation")
 
-    summary = None
     state = game["status_state"]
-    if state in ("in", "post"):
+    response = {
+        "game": game, "plays": None, "box_score": None, "matchup_predictor": None, "win_probability": None,
+        "summary_stale": False, "snapshot": scoreboard.metadata(),
+    }
+    if is_pregame(status_type) and not scoreboard.stale:
+        try:
+            if sport == "mlb":
+                details = get_mlb_game_summary(event_id, ttl=60) or {}
+            else:
+                pregame = snapshots.get(
+                    ("game-pregame", sport, event_id),
+                    lambda: _fetch_pregame_details(sport, event_id, competitors),
+                    ttl=60,
+                )
+                details = pregame.data
+                response["summary_stale"] = pregame.stale
+            response["matchup_predictor"] = details.get("matchup_predictor")
+            if "pregame_odds" not in game and details.get("pregame_odds"):
+                game["pregame_odds"] = details["pregame_odds"]
+        except (requests.RequestException, TypeError, ValueError, AttributeError) as exc:
+            logger.debug("Pregame details unavailable for %s %s (%s)", sport, event_id, type(exc).__name__)
+    elif sport == "mlb" and state == "in":
+        response["win_probability"] = (get_mlb_game_summary(event_id, ttl=4) or {}).get("win_probability")
+    elif sport != "mlb" and state in ("in", "post"):
         side_by_id = {game[f"{side}_team_id"]: side for side in ("away", "home") if game[f"{side}_team_id"]}
         try:
             summary = snapshots.get(
@@ -164,10 +212,10 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
                 ttl=5 if state == "in" else 1800,
                 max_stale=7200,
             )
+            response.update(summary.data, summary_stale=summary.stale)
+            if state != "in":
+                response["win_probability"] = None
         except (requests.RequestException, TypeError, ValueError, AttributeError) as exc:
             logger.debug("Box score unavailable for %s %s (%s)", sport, event_id, type(exc).__name__)
 
-    response = {"game": game, "plays": None, "box_score": None, "summary_stale": False, "snapshot": scoreboard.metadata()}
-    if summary:
-        response.update(summary.data, summary_stale=summary.stale)
     return response

@@ -4,6 +4,7 @@ import re
 import requests
 from fastapi import HTTPException
 from normalize import matchup_key
+from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
 ESPN_SCOREBOARD_URLS = {
@@ -252,12 +253,17 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
             "key": matchup_key(away, home),
 
             "status_state": stype.get("state"),          # pre/in/post
+            "status_name": stype.get("name"),
             "status_detail": stype.get("shortDetail"),   # Final, 2nd Half - 12:34
             "clock": status.get("clock"),
             "period": status.get("period"),
             "away_score": away_score,
             "home_score": home_score,
         }
+        if is_pregame(stype):
+            odds = read_pregame_odds(comp.get("odds") or [], comp.get("competitors") or [])
+            if odds:
+                game["pregame_odds"] = odds
         situation = comp.get("situation")
         at_halftime = stype.get("name") == "STATUS_HALFTIME" or _football_text(status_detail).casefold() == "halftime"
         if football and stype.get("state") == "in" and isinstance(situation, dict) and situation and not at_halftime:

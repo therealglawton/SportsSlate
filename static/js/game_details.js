@@ -7,6 +7,28 @@ function gameDetailsTitle(game) {
   return away && home ? away + " at " + home : (game.title || away || home || "Game details");
 }
 
+function isGamePregame(game) {
+  return game.status_state === "pre" && (!game.status_name || game.status_name === "STATUS_SCHEDULED");
+}
+
+function gameSpreadLabel(sport) {
+  return sport === "mlb" ? "Run line" : "Spread";
+}
+
+function appendPregameSpread(card, sport, game) {
+  const spread = game.pregame_odds?.spread_label;
+  if (!isGamePregame(game) || !spread) return;
+
+  const line = document.createElement("p");
+  line.className = "game-card-pregame-line";
+  const label = document.createElement("span");
+  label.textContent = gameSpreadLabel(sport);
+  const value = document.createElement("strong");
+  value.textContent = spread;
+  line.append(label, value);
+  card.appendChild(line);
+}
+
 function wireGameDetails() {
   const dialog = $("gameDetails");
   function finish() {
@@ -53,7 +75,9 @@ function restoreGameDetailsFocus(key) {
 
 function bindGameDetails(button, sport, date, game) {
   const eventId = String(game.event_id || "");
-  if (!GAME_DETAILS_SPORTS.has(sport) || !date || !eventId) return false;
+  const supportsDetails = GAME_DETAILS_SPORTS.has(sport)
+    || (sport === "mlb" && (isGamePregame(game) || game.status_state === "in"));
+  if (!supportsDetails || !date || !eventId) return false;
   const key = sport + ":" + eventId;
   button.dataset.gameDetailsKey = key;
   button.setAttribute("aria-haspopup", "dialog");
@@ -61,6 +85,7 @@ function bindGameDetails(button, sport, date, game) {
     const dialog = $("gameDetails");
     activeGameDetails = {
       key, sport, date, eventId, game, plays: null, boxScore: null,
+      matchupPredictor: null, winProbability: null,
       section: "plays", statsView: "team", loading: false, nextRefreshAt: 0,
     };
     renderGameDetails(activeGameDetails, "Loading game details…");
@@ -71,6 +96,17 @@ function bindGameDetails(button, sport, date, game) {
     syncPollingTimer();
     refreshGameDetails(true);
   });
+  return true;
+}
+
+function addGameDetailsTrigger(card, sport, date, game) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "game-card-details-trigger";
+  button.setAttribute("aria-label", "Game details for " + gameDetailsTitle(game));
+  if (!bindGameDetails(button, sport, date, game)) return false;
+  card.classList.add("has-game-details");
+  card.appendChild(button);
   return true;
 }
 
@@ -104,12 +140,16 @@ async function refreshGameDetails(force = false) {
     }
     if (Array.isArray(data.plays)) selection.plays = data.plays;
     if (data.box_score) selection.boxScore = data.box_score;
+    const missingPredictor = isGamePregame(selection.game) && !data.matchup_predictor && selection.matchupPredictor;
+    const missingProbability = selection.game.status_state === "in" && !data.win_probability && selection.winProbability;
+    selection.matchupPredictor = isGamePregame(selection.game) ? data.matchup_predictor || selection.matchupPredictor : null;
+    selection.winProbability = selection.game.status_state === "in" ? data.win_probability || selection.winProbability : null;
     selection.nextRefreshAt = startedAt + gameDetailsRefreshDelay();
 
     const status = data.snapshot?.stale
       ? "Showing the last available score."
-      : data.summary_stale || (data.plays == null && (selection.plays?.length || selection.boxScore))
-        ? "Recent plays and stats may be out of date."
+      : data.summary_stale || missingPredictor || missingProbability || (data.plays == null && (selection.plays?.length || selection.boxScore))
+        ? "Some game details may be out of date."
         : "";
     renderGameDetails(selection, status);
   } catch {
@@ -126,9 +166,10 @@ async function refreshGameDetails(force = false) {
 }
 
 function gamePeriodLabel(sport, period) {
+  if (!Number.isInteger(period) || period < 1) return "";
+  if (sport === "mlb") return String(period);
   const halves = sport === "cbb";
   const regulation = halves ? 2 : 4;
-  if (!Number.isInteger(period) || period < 1) return "";
   if (period <= regulation) return (halves ? "H" : "Q") + period;
   return period === regulation + 1 ? "OT" : (period - regulation) + "OT";
 }
@@ -157,8 +198,9 @@ function renderGamePeriodScores(selection) {
     const periods = scores.slice(offset, offset + 6);
     const showTotal = offset === 0;
     const table = document.createElement("table");
-    const label = sport === "cbb" ? "Score by half" : "Score by quarter";
-    table.setAttribute("aria-label", offset ? "Additional overtime periods" : periods.length ? label : "Game score");
+    const label = sport === "mlb" ? "Score by inning" : sport === "cbb" ? "Score by half" : "Score by quarter";
+    const continuation = sport === "mlb" ? "Remaining innings" : "Additional overtime periods";
+    table.setAttribute("aria-label", offset ? continuation : periods.length ? label : "Game score");
     const header = table.createTHead().insertRow();
     gameStatHeading(header, "Team", "col");
     for (const { period } of periods) {
@@ -278,15 +320,139 @@ function renderGamePlayerStats(selection) {
   }
 }
 
+function formatAmericanOdds(price) {
+  return price > 0 ? "+" + price : String(price).replace("-", "−");
+}
+
+function formatEspnProbability(chance) {
+  if (chance > 0 && chance < 0.1) return "<0.1%";
+  if (chance > 99.9 && chance < 100) return ">99.9%";
+  return fmtPct(chance, 1);
+}
+
+function buildEspnProbability(game, chances, heading) {
+  const section = document.createElement("section");
+  section.className = "game-details-probability";
+  section.setAttribute("aria-label", heading);
+  const header = document.createElement("div");
+  header.className = "game-details-probability-header";
+  const title = document.createElement("h3");
+  title.textContent = heading;
+  const source = document.createElement("span");
+  source.textContent = "ESPN Analytics";
+  header.append(title, source);
+
+  const labels = document.createElement("div");
+  labels.className = "game-details-probability-labels";
+  for (const side of ["away", "home"]) {
+    const team = document.createElement("div");
+    const name = document.createElement("span");
+    name.textContent = gameTeamName(game, side);
+    const chance = document.createElement("strong");
+    chance.textContent = formatEspnProbability(chances[side]);
+    team.append(name, chance);
+    labels.appendChild(team);
+  }
+
+  const bar = document.createElement("div");
+  bar.className = "game-details-probability-bar";
+  bar.setAttribute("aria-hidden", "true");
+  for (const outcome of ["away", "tie", "home"]) {
+    if (!(chances[outcome] > 0)) continue;
+    const segment = document.createElement("span");
+    segment.className = "probability-" + outcome;
+    segment.style.flexGrow = chances[outcome];
+    bar.appendChild(segment);
+  }
+  section.append(header, labels, bar);
+  if (chances.tie > 0) {
+    const tie = document.createElement("p");
+    tie.className = "game-details-probability-tie";
+    tie.textContent = "Tie " + formatEspnProbability(chances.tie);
+    section.appendChild(tie);
+  }
+  return section;
+}
+
+function renderGamePregame(selection) {
+  const container = $("gameDetailsPregamePanel");
+  container.replaceChildren();
+  const { game, sport } = selection;
+  if (!isGamePregame(game)) return;
+  if (selection.matchupPredictor) {
+    container.appendChild(buildEspnProbability(game, selection.matchupPredictor, "Matchup Predictor"));
+  }
+  const odds = game.pregame_odds;
+  const note = document.createElement("p");
+  note.className = "muted game-details-odds-note";
+  if (!odds) {
+    if (selection.receivedReply) {
+      note.textContent = "No pregame odds are available for this matchup.";
+      container.appendChild(note);
+    }
+    return;
+  }
+
+  const spreadLabel = gameSpreadLabel(sport);
+  const table = document.createElement("table");
+  table.className = "game-details-stat-table game-details-odds-table";
+  table.setAttribute("aria-label", "Moneyline and " + spreadLabel.toLowerCase());
+  const header = table.createTHead().insertRow();
+  gameStatHeading(header, "Team", "col");
+  gameStatHeading(header, "Moneyline", "col");
+  gameStatHeading(header, spreadLabel, "col");
+  const body = table.createTBody();
+  for (const side of ["away", "home"]) {
+    const row = body.insertRow();
+    const team = odds[side];
+    gameStatHeading(row, gameTeamName(game, side), "row");
+    const moneyline = row.insertCell();
+    moneyline.textContent = team.moneyline ? formatAmericanOdds(team.moneyline) : "—";
+    const spread = row.insertCell();
+    spread.textContent = team.spread == null ? "—" : team.spread === 0 ? "PK" : formatAmericanOdds(team.spread);
+    if (team.spread != null && team.spread_price) {
+      const price = document.createElement("small");
+      price.textContent = formatAmericanOdds(team.spread_price);
+      spread.appendChild(price);
+    }
+  }
+  container.appendChild(table);
+
+  if (odds.total != null) {
+    const total = document.createElement("div");
+    total.className = "game-details-odds-total";
+    const label = document.createElement("strong");
+    label.textContent = "Total " + odds.total;
+    total.appendChild(label);
+    for (const side of ["over", "under"]) {
+      const quote = document.createElement("span");
+      const price = odds[side + "_price"];
+      quote.textContent = (side === "over" ? "Over " : "Under ") + odds.total
+        + (price ? " (" + formatAmericanOdds(price) + ")" : "");
+      total.appendChild(quote);
+    }
+    container.appendChild(total);
+  }
+
+  note.textContent = odds.provider ? "Odds via ESPN · " + odds.provider : "Odds via ESPN";
+  container.appendChild(note);
+}
+
 function renderGameDetailsPanels(selection) {
-  const panel = selection.section || "plays";
-  const showStats = panel === "stats";
+  const pregame = isGamePregame(selection.game);
+  const showGameSections = !pregame && selection.sport !== "mlb";
+  const showStats = showGameSections && selection.section === "stats";
+  const panel = pregame ? "pregame" : showStats ? "stats" : "plays";
   const views = $("gameDetailsStatsViews");
-  $("gameDetailsPlayPanel").hidden = showStats;
+  $("gameDetailsNavigation").hidden = !pregame && !showGameSections;
+  $("gameDetailsPregamePanel").hidden = !pregame;
+  $("gameDetailsPlayPanel").hidden = !showGameSections || showStats;
   $("gameDetailsStatsPanel").hidden = !showStats;
   views.hidden = !showStats;
   for (const button of $("gameDetails").querySelectorAll("[data-game-section]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.gameSection === panel));
+    const section = button.dataset.gameSection;
+    button.hidden = section === "pregame" ? !pregame : !showGameSections;
+    button.setAttribute("aria-pressed", String(!button.hidden && section === panel));
   }
   if (!showStats) return;
 
@@ -306,7 +472,7 @@ function renderGameDetails(selection, status) {
   const { game, sport } = selection;
   const live = game.status_state === "in";
   const final = game.status_name === "STATUS_FINAL" || (game.status_state === "post" && !game.status_name);
-  const scheduled = game.status_state === "pre" && (!game.status_name || game.status_name === "STATUS_SCHEDULED");
+  const scheduled = isGamePregame(game);
   $("gameDetailsTitle").textContent = gameDetailsTitle(game);
   $("gameDetailsLeague").textContent = SPORT_LABELS[sport];
   const badge = $("gameDetailsState");
@@ -340,7 +506,15 @@ function renderGameDetails(selection, status) {
       field.appendChild(buildFootballSituation({ ...situation, last_play: "" }, teamNames));
     }
   }
-  renderGamePeriodScores(selection);
+  $("gameDetailsScore").hidden = scheduled;
+  if (!scheduled) renderGamePeriodScores(selection);
+  const liveProbability = $("gameDetailsWinProbability");
+  liveProbability.replaceChildren();
+  liveProbability.hidden = !live || !selection.winProbability;
+  if (!liveProbability.hidden) {
+    liveProbability.appendChild(buildEspnProbability(game, selection.winProbability, "Live win probability"));
+  }
+  renderGamePregame(selection);
 
   const lastPlay = game.football_live?.last_play;
   const plays = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
