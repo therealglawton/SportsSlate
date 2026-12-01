@@ -49,6 +49,8 @@ const state = {
 
   timers: {
     mode: "off",
+    tickDelay: Infinity,
+    nextBoardAt: 0,
     poll: null,
   },
 };
@@ -346,16 +348,31 @@ function clearTableForFullLoad() {
 // Refresh visible views at a cadence suited to the sport.
 // =====================================================
 function setPollingMode(mode) {
-  if (state.timers.mode === mode) return;
-  clearInterval(state.timers.poll);
-  state.timers.mode = mode;
-  state.timers.poll = mode === "off" ? null : setInterval(refreshVisibleView, POLL_DELAYS[mode]);
+  if (state.timers.mode !== mode) {
+    state.timers.mode = mode;
+    state.timers.nextBoardAt = 0;
+  }
+  syncPollingTimer();
 }
 
-function refreshVisibleView() {
-  if (!document.hidden && !state.loading && state.timers.mode !== "off") {
-    return loadGames(null, true);
+function syncPollingTimer() {
+  const delay = Math.min(POLL_DELAYS[state.timers.mode] ?? Infinity, gameDetailsRefreshDelay());
+  if (state.timers.tickDelay === delay) return;
+  clearInterval(state.timers.poll);
+  state.timers.tickDelay = delay;
+  state.timers.poll = Number.isFinite(delay) ? setInterval(refreshVisibleView, delay) : null;
+}
+
+function refreshVisibleView(event) {
+  if (document.hidden) return;
+  const visibleAgain = event?.type === "visibilitychange";
+  const requests = [refreshGameDetails(visibleAgain && Number.isFinite(gameDetailsRefreshDelay()))];
+  const interval = POLL_DELAYS[state.timers.mode];
+  if (!state.loading && interval && (visibleAgain || Date.now() + 50 >= state.timers.nextBoardAt)) {
+    state.timers.nextBoardAt = Date.now() + interval;
+    requests.push(loadGames(null, true));
   }
+  return Promise.allSettled(requests);
 }
 
 // =====================================================
@@ -504,7 +521,7 @@ function buildCfbMatchupBlock(g) {
   return container;
 }
 
-function buildFootballSituation(live) {
+function buildFootballSituation(live, teamNames = [live.away_abbr || "Away", live.home_abbr || "Home"]) {
   const situation = document.createElement("div");
   situation.className = "football-situation";
 
@@ -537,7 +554,7 @@ function buildFootballSituation(live) {
     const labels = document.createElement("div");
     labels.className = "football-field-labels";
     labels.setAttribute("aria-hidden", "true");
-    for (const name of [live.away_abbr || "Away", "50", live.home_abbr || "Home"]) {
+    for (const name of [teamNames[0], "50", teamNames[1]]) {
       const label = document.createElement("span");
       label.textContent = name;
       labels.appendChild(label);
@@ -557,7 +574,7 @@ function buildFootballSituation(live) {
   return situation;
 }
 
-function renderFootballLiveCard(card, game, href) {
+function renderFootballLiveCard(card, game) {
   card.classList.add("football-live-card");
   const live = game.football_live || {};
 
@@ -574,13 +591,8 @@ function renderFootballLiveCard(card, game, href) {
     header.appendChild(clock);
   }
 
-  const scoreboard = document.createElement(href ? "a" : "div");
+  const scoreboard = document.createElement("div");
   scoreboard.className = "football-scoreboard";
-  if (href) {
-    scoreboard.href = href;
-    scoreboard.target = "_blank";
-    scoreboard.rel = "noopener noreferrer";
-  }
 
   for (const side of ["away", "home"]) {
     const row = document.createElement("div");
@@ -886,6 +898,7 @@ function renderCards(games) {
   const board = $("cardBoard");
   if (!board) return;
 
+  const focusKey = focusedGameDetailsKey(board);
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
   board.innerHTML = "";
@@ -901,12 +914,21 @@ function renderCards(games) {
     board.style.display = "block";
     const tbl = $("tbl");
     if (tbl) tbl.style.display = "none";
+    restoreGameDetailsFocus(focusKey);
     return;
   }
 
   for (const g of games) {
-    const card = document.createElement("div");
+    const card = document.createElement("article");
     card.className = "game-card";
+    const details = document.createElement("button");
+    details.type = "button";
+    details.className = "game-card-details-trigger";
+    details.setAttribute("aria-label", "Game details for " + gameDetailsTitle(g));
+    if (bindGameDetails(details, state.sport, $("datePicker")?.value || todayIsoLocal(), g)) {
+      card.classList.add("has-game-details");
+      card.appendChild(details);
+    }
 
     // Default game state classes (used by your existing CSS)
     let stateCls = "upcoming";
@@ -933,42 +955,21 @@ function renderCards(games) {
 
     card.classList.add(stateCls);
 
-    const href = g.url || "";
     if (isFootball && !futureMode && stateCls === "live") {
-      renderFootballLiveCard(card, g, href);
+      renderFootballLiveCard(card, g);
       board.appendChild(card);
       continue;
     }
 
-    // Matchup (link if available)
     const matchup = document.createElement("div");
     matchup.className = "matchup";
 
     const hasTeamLogos = !!(g.away_logo || g.home_logo);
 
     if (state.sport === "cfb" && hasTeamLogos) {
-      const matchupBlock = buildCfbMatchupBlock(g);
-      if (href) {
-        const a = document.createElement("a");
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.appendChild(matchupBlock);
-        matchup.appendChild(a);
-      } else {
-        matchup.appendChild(matchupBlock);
-      }
+      matchup.appendChild(buildCfbMatchupBlock(g));
     } else {
-      if (href) {
-        const a = document.createElement("a");
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.textContent = `${g.away} @ ${g.home}`;
-        matchup.appendChild(a);
-      } else {
-        matchup.textContent = `${g.away} @ ${g.home}`;
-      }
+      matchup.textContent = g.away + " @ " + g.home;
     }
 
     // FUTURE MODE: schedule tiles only (no KP/thrill/score text)
@@ -1014,17 +1015,7 @@ function renderCards(games) {
         matchupWrap.appendChild(sep);
         matchupWrap.appendChild(homeRow);
 
-        if (href) {
-          const a = document.createElement("a");
-          a.href = href;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.className = "future-cbb-link";
-          a.appendChild(matchupWrap);
-          matchup.replaceChildren(a);
-        } else {
-          matchup.replaceChildren(matchupWrap);
-        }
+        matchup.replaceChildren(matchupWrap);
 
         const meta = document.createElement("div");
         meta.className = "meta-row";
@@ -1133,6 +1124,7 @@ function renderCards(games) {
   }
 
   board.style.display = "grid";
+  restoreGameDetailsFocus(focusKey);
 
   const tbl = $("tbl");
   if (tbl) tbl.style.display = "none";
@@ -1988,6 +1980,7 @@ async function fetchScoreData(url, timeoutMs = 15000) {
 function renderLiveSlate(data) {
   const board = $("cardBoard");
   if (!board) return;
+  const focusKey = focusedGameDetailsKey(board);
   board.replaceChildren();
   const live = data.live || [];
   const upcoming = data.upcoming || [];
@@ -2014,9 +2007,14 @@ function renderLiveSlate(data) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "game-card live-now-card " + (live.length ? "live" : "upcoming");
-    card.addEventListener("click", () => {
-      setSport(game.sport, game.sport === "pga" && live.length ? "" : game.date);
+    const opensDetails = bindGameDetails(card, game.sport, game.date, {
+      ...game, event_id: game.id, status_state: game.state, status_detail: game.detail, start_utc: game.start,
     });
+    if (!opensDetails) {
+      card.addEventListener("click", () => {
+        setSport(game.sport, game.sport === "pga" && live.length ? "" : game.date);
+      });
+    }
 
     const header = document.createElement("span");
     header.className = "live-now-card-header";
@@ -2046,6 +2044,7 @@ function renderLiveSlate(data) {
     board.appendChild(card);
   }
   board.style.display = cards.length ? "grid" : "block";
+  restoreGameDetailsFocus(focusKey);
 }
 
 function slateStatus(data) {
@@ -2224,6 +2223,7 @@ function boot() {
   
   wireTabs();
   wireSportPicker();
+  wireGameDetails();
   document.addEventListener("visibilitychange", refreshVisibleView);
   wireSorting();
   wireFilters();

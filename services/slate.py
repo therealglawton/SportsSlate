@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from services.espn import get_scoreboard_snapshot, parse_games
+from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
 from services.mlb_espn import get_mlb_scoreboard_snapshot
 from services.pga_espn import get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
@@ -60,6 +60,11 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "id": game["event_id"],
                 "sport": sport,
                 "title": f"{game['away']} @ {game['home']}",
+                "away": game["away"],
+                "home": game["home"],
+                "away_full_name": game["away_full_name"],
+                "home_full_name": game["home_full_name"],
+                "url": espn_game_url(game["event_id"], sport) if sport != "mlb" else "",
                 "state": game["status_state"],
                 "detail": game["status_detail"],
                 "start": game["start_utc"],

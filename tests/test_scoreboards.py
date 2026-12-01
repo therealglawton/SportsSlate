@@ -6,7 +6,7 @@ from unittest.mock import Mock, call, patch
 
 from fastapi import HTTPException
 
-from services import build, espn, mlb_espn, pga_espn, slate
+from services import build, espn, game_details, mlb_espn, pga_espn, slate
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -159,6 +159,117 @@ class PgaTests(unittest.TestCase):
         self.assertEqual(challenger["round_holes"], {1: 18, 2: 6})
 
 
+class GameDetailsTests(unittest.TestCase):
+    day = date(2025, 11, 15)
+
+    def test_basketball_final_retains_half_and_overtime_scores(self):
+        event = game("123", "post")
+        competitors = event["competitions"][0]["competitors"]
+        competitors[0]["linescores"] = [{"period": 3, "value": 12}, {"period": 1, "value": 29}]
+        competitors[1]["linescores"] = [{"period": 1, "value": 35}, {"period": 2, "value": 28}, {"period": 3, "value": 10}]
+        plays = [{"text": "Makes a three-point jumper.", "period": 3, "clock": "0:02", "scoring": True}]
+        with (
+            patch.object(game_details, "get_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(game_details, "_fetch_game_summary", return_value={"plays": plays, "box_score": {}}),
+        ):
+            result = game_details.get_game_details("cbb", "123", self.day)
+        self.assertEqual(result["game"]["status_state"], "post")
+        self.assertEqual(result["game"]["period_scores"], [
+            {"period": 1, "away": 29, "home": 35},
+            {"period": 2, "home": 28},
+            {"period": 3, "away": 12, "home": 10},
+        ])
+        self.assertEqual(result["plays"], plays)
+        self.assertIn("mens-college-basketball", result["game"]["url"])
+
+    def test_football_keeps_situation_when_optional_plays_fail(self):
+        event = game("123", "in", situation={"downDistanceText": "2nd & 7 at DET 16", "possession": "1"})
+        with (
+            patch.object(game_details, "get_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123, stale=True)),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(game_details, "_fetch_game_summary", side_effect=ValueError("summary unavailable")),
+        ):
+            result = game_details.get_game_details("cfb", "123", self.day)
+        self.assertEqual(result["game"]["football_live"]["ball_position"], "DET 16")
+        self.assertIsNone(result["plays"])
+        self.assertIsNone(result["box_score"])
+        self.assertTrue(result["snapshot"]["stale"])
+
+    def test_recent_plays_are_newest_first_for_both_feeds(self):
+        first = {"id": "1", "text": "Gain of seven", "period": {"number": 2}, "clock": {"displayValue": "5:02"}}
+        second = {"id": "2", "text": "Touchdown", "period": {"number": 2}, "scoringPlay": True}
+        end = {"text": "End of Game"}
+        for sport, payload in (
+            ("nfl", {"drives": {"previous": [{"plays": [first]}], "current": {"plays": [first, second, end]}}}),
+            ("cbb", {"plays": [first, first, second, end]}),
+        ):
+            with self.subTest(sport=sport):
+                plays = game_details._recent_plays(payload, sport)
+                self.assertEqual([play["text"] for play in plays], ["Touchdown", "Gain of seven"])
+                self.assertTrue(plays[0]["scoring"])
+
+    def test_scheduled_games_skip_the_play_feed(self):
+        event = game("123", "pre")
+        with (
+            patch.object(game_details, "get_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)),
+            patch.object(game_details, "_fetch_game_summary") as summary,
+        ):
+            result = game_details.get_game_details("nfl", "123", self.day)
+        self.assertEqual(result["game"]["status_state"], "pre")
+        self.assertIsNone(result["plays"])
+        self.assertIsNone(result["box_score"])
+        summary.assert_not_called()
+
+    def test_box_score_matches_team_ids_and_keeps_zero_values(self):
+        payload = {
+            "boxscore": {
+                "teams": [
+                    {"team": {"id": "2"}, "statistics": [
+                        {"name": "fieldGoalPct", "label": "Field Goal %", "displayValue": "45.5"},
+                        {"name": "turnovers", "label": "Turnovers", "value": 0},
+                    ]},
+                    {"team": {"id": "1"}, "statistics": [
+                        {"name": "fieldGoalPct", "label": "Field Goal %", "displayValue": "40%"},
+                        {"name": "turnovers", "label": "Turnovers", "displayValue": "3"},
+                    ]},
+                ],
+                "players": [
+                    {"team": {"id": "2"}, "statistics": [{
+                        "labels": ["MIN", "PTS", "AST"], "descriptions": ["Minutes", "Points", "Assists"],
+                        "athletes": [
+                            {"athlete": {"displayName": "Home Player"}, "stats": ["21", "12", 0]},
+                            {"athlete": {"displayName": "Inactive Player"}, "stats": ["0", "0", "0"], "didNotPlay": True},
+                        ],
+                    }]},
+                ],
+            },
+        }
+        response = Mock()
+        response.json.return_value = payload
+        with patch.object(game_details.requests, "get", return_value=response):
+            result = game_details._fetch_game_summary("cbb", "123", {"1": "away", "2": "home"})
+
+        box = result["box_score"]
+        self.assertEqual(box["team"], [
+            {"label": "Field Goal %", "away": "40%", "home": "45.5%"},
+            {"label": "Turnovers", "away": "3", "home": "0"},
+        ])
+        self.assertEqual(box["players"]["away"], [])
+        self.assertEqual(box["players"]["home"][0]["rows"], [{"name": "Home Player", "values": ["21", "12", "0"]}])
+        self.assertEqual(box["players"]["home"][0]["columns"][2], {"label": "AST", "description": "Assists"})
+
+    def test_football_box_score_keeps_distinct_player_categories(self):
+        groups = [
+            {"name": "passing", "labels": ["C/ATT"], "athletes": [{"athlete": {"displayName": "Passer"}, "stats": ["11/14"]}]},
+            {"name": "rushing", "labels": ["CAR"], "athletes": [{"athlete": {"displayName": "Runner"}, "stats": [7]}]},
+        ]
+        box = {"players": [{"team": {"id": "21"}, "statistics": groups}]}
+        players = game_details._player_stats(box, {"21": "away"})["away"]
+        self.assertEqual([group["name"] for group in players], ["Passing", "Rushing"])
+        self.assertEqual(players[1]["rows"][0], {"name": "Runner", "values": ["7"]})
+
+
 class LiveSlateTests(unittest.TestCase):
     selected_date = date(2025, 11, 15)
     now = datetime(2025, 11, 15, 17, tzinfo=timezone.utc)
@@ -170,6 +281,16 @@ class LiveSlateTests(unittest.TestCase):
         provider.assert_called_once_with("nfl", "20251115")
         self.assertEqual(data["live"][0]["sport"], "nfl")
         self.assertEqual(data["upcoming"], [])
+
+    def test_cards_provide_full_names_with_a_short_name_fallback(self):
+        event = game("live", "in")
+        event["competitions"][0]["competitors"][0]["team"]["displayName"] = "Buffalo Bills"
+        result = Snapshot({"events": [event]}, 123)
+        with patch.object(slate, "_scoreboard", return_value=result):
+            card, = slate.get_live_slate(["nfl"], self.selected_date, now=self.now)["live"]
+        self.assertEqual(card["title"], "Bills @ Lions")
+        self.assertEqual(card["away_full_name"], "Buffalo Bills")
+        self.assertEqual(card["home_full_name"], "Lions")
 
     def test_no_live_games_uses_next_start_times_and_survives_partial_outage(self):
         def scoreboard(sport, date_key):

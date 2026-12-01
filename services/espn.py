@@ -148,6 +148,7 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
         comp = competitions[0]
 
         home = away = None
+        home_full_name = away_full_name = None
         home_score = away_score = None
         home_conf = {"id": "", "name": "", "short": ""}
         away_conf = {"id": "", "name": "", "short": ""}
@@ -160,6 +161,7 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
         for c in comp.get("competitors", []) or []:
             team = (c.get("team") or {})
             name = team.get("shortDisplayName") or team.get("displayName") or team.get("name")
+            full_name = team.get("displayName") or name
             logo = team.get("logo") or ""
             if not logo:
                 logos = team.get("logos") or []
@@ -185,12 +187,14 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
 
             if side == "home":
                 home = name
+                home_full_name = full_name
                 home_team_id = tid
                 home_logo = logo
                 home_score = score
                 home_conf = conf
             elif side == "away":
                 away = name
+                away_full_name = full_name
                 away_team_id = tid
                 away_logo = logo
                 away_score = score
@@ -231,6 +235,8 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
 
             "away": away,
             "home": home,
+            "away_full_name": away_full_name,
+            "home_full_name": home_full_name,
             "away_team_id": away_team_id,
             "home_team_id": home_team_id,
             "away_logo": away_logo,

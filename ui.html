@@ -143,6 +143,55 @@
     <!-- CARD BOARD (JS will render here for MLB/NFL/CFB/CBB) -->
     <div id="cardBoard" class="board"></div>
 
+    <dialog id="gameDetails" class="game-details" aria-labelledby="gameDetailsTitle">
+      <header class="game-details-header">
+        <div>
+          <div class="game-details-meta">
+            <span id="gameDetailsLeague"></span>
+            <span id="gameDetailsState"></span>
+            <span id="gameDetailsClock"></span>
+          </div>
+          <h2 id="gameDetailsTitle"></h2>
+        </div>
+        <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
+      </header>
+      <div id="gameDetailsScore" class="game-details-score" role="group" aria-label="Score">
+        <div id="gameDetailsPeriods" class="game-details-periods"></div>
+      </div>
+      <div class="game-details-navigation">
+        <nav class="game-details-sections" aria-label="Game details sections">
+          <button type="button" data-game-section="plays" aria-controls="gameDetailsPlayPanel" aria-pressed="true">Plays</button>
+          <button type="button" data-game-section="stats" aria-controls="gameDetailsStatsPanel" aria-pressed="false">Stats</button>
+        </nav>
+        <div id="gameDetailsStatsViews" class="game-details-stats-views" role="group" aria-label="Stats views" hidden>
+          <button type="button" data-game-stats-view="away" aria-controls="gameDetailsPlayerPanel" aria-pressed="false">Away</button>
+          <button type="button" data-game-stats-view="team" aria-controls="gameDetailsTeamPanel" aria-pressed="true">Team stats</button>
+          <button type="button" data-game-stats-view="home" aria-controls="gameDetailsPlayerPanel" aria-pressed="false">Home</button>
+        </div>
+      </div>
+      <div id="gameDetailsBody" class="game-details-body">
+        <p id="gameDetailsStatus" class="game-details-status muted" role="status" hidden></p>
+        <div id="gameDetailsPlayPanel" class="game-details-play-panel">
+          <section id="gameDetailsField" aria-label="Football situation" hidden></section>
+          <section id="gameDetailsPlays" class="game-details-plays" aria-labelledby="gameDetailsPlaysTitle" hidden>
+            <h3 id="gameDetailsPlaysTitle">Recent plays</h3>
+            <ol id="gameDetailsPlayList"></ol>
+          </section>
+          <p id="gameDetailsNoPlays" class="muted" hidden>Play-by-play is unavailable for this game.</p>
+        </div>
+        <div id="gameDetailsStatsPanel" hidden>
+          <section id="gameDetailsTeamPanel" aria-label="Team stats" hidden></section>
+          <section id="gameDetailsPlayerPanel" aria-label="Player stats" hidden>
+            <div id="gameDetailsPlayerTables"></div>
+          </section>
+        </div>
+      </div>
+      <footer class="game-details-footer">
+        <span id="gameDetailsNetwork" class="muted"></span>
+        <a id="gameDetailsEspn" target="_blank" rel="noopener noreferrer" hidden>Open on ESPN ↗</a>
+      </footer>
+    </dialog>
+
     <!-- TABLE (kept for rollback, currently hidden) -->
     <div class="table-wrap" style="display:none;">
       <table id="tbl" style="display:none;">
@@ -162,6 +211,7 @@
   </div>
 
   <script src="/static/js/pga_dev.js?v=29"></script>
+  <script src="/static/js/game_details.js"></script>
   <script src="/static/js/ui.js?v=29"></script>
 </body>
 </html>

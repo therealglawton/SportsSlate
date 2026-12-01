@@ -4,6 +4,7 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 
 const ui = fs.readFileSync("static/js/ui.js", "utf8").replace(/\nboot\(\);\s*$/, "");
+const gameDetails = fs.readFileSync("static/js/game_details.js", "utf8");
 
 function loadUi() {
   const picker = { value: "2025-11-15" };
@@ -14,7 +15,7 @@ function loadUi() {
       documentElement: { classList: { toggle() {} } },
     },
   });
-  vm.runInContext(ui, context);
+  vm.runInContext(gameDetails + "\n" + ui, context);
   return context;
 }
 
@@ -97,4 +98,62 @@ test("a delayed scoreboard response cannot replace another sport", async () => {
     })()
   `, context);
   assert.equal(result, 28);
+});
+
+test("game overlays keep the selected game through a failed refresh and stop after its final", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(String.raw`
+    (async () => {
+      const selection = {
+        sport: "cbb", eventId: "123", date: "2025-11-15",
+        game: { status_state: "in", home_score: 60 }, receivedDetails: true,
+        plays: [], loading: false,
+      };
+      activeGameDetails = selection;
+      const statuses = [];
+      renderGameDetails = (_, status) => statuses.push(status);
+      syncPollingTimer = () => {};
+      fetchScoreData = async () => { throw new Error("Feed temporarily unavailable"); };
+      await refreshGameDetails(true);
+      const kept = selection.game.home_score;
+      const activeDelay = gameDetailsRefreshDelay();
+      fetchScoreData = async () => ({
+        game: { status_state: "post", home_score: 62 }, plays: [],
+      });
+      await refreshGameDetails(true);
+      return JSON.stringify({
+        kept, activeDelay, history: statuses, final: selection.game.home_score,
+        finished: gameDetailsRefreshDelay() === Infinity,
+        periods: [gamePeriodLabel("cbb", 2), gamePeriodLabel("cbb", 3), gamePeriodLabel("cbb", 4)],
+      });
+    })()
+  `, context);
+  const data = JSON.parse(result);
+  assert.equal(data.kept, 60);
+  assert.equal(data.activeDelay, 3000);
+  assert.match(data.history[0], /last available/);
+  assert.equal(data.final, 62);
+  assert.equal(data.finished, true);
+  assert.deepEqual(data.periods, ["H2", "OT", "2OT"]);
+});
+
+test("closing a game ignores its pending details response", async () => {
+  const context = loadUi();
+  const count = await vm.runInContext(String.raw`
+    (async () => {
+      activeGameDetails = {
+        sport: "nfl", eventId: "1", date: "2025-11-15", game: { status_state: "in" },
+      };
+      let reply;
+      let renders = 0;
+      renderGameDetails = () => renders++;
+      fetchScoreData = () => new Promise((resolve) => { reply = resolve; });
+      const pending = refreshGameDetails(true);
+      activeGameDetails = null;
+      reply({ game: { status_state: "post" }, plays: [] });
+      await pending;
+      return renders;
+    })()
+  `, context);
+  assert.equal(count, 0);
 });

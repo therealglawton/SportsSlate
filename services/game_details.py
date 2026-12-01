@@ -1,0 +1,173 @@
+import logging
+from datetime import date
+from typing import Literal
+
+import requests
+from fastapi import HTTPException
+
+from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games
+from services.snapshots import snapshots
+
+GameSport = Literal["nfl", "cfb", "cbb"]
+logger = logging.getLogger(__name__)
+RECENT_PLAY_LIMIT = 6
+
+
+def _period_scores(competition: dict) -> list[dict]:
+    scores = {}
+    for competitor in competition.get("competitors") or []:
+        side = competitor.get("homeAway")
+        if side not in ("away", "home"):
+            continue
+        for line in competitor.get("linescores") or []:
+            if not isinstance(line, dict):
+                continue
+            period = line.get("period")
+            value = line.get("value")
+            if isinstance(period, int) and isinstance(value, (int, float)):
+                scores.setdefault(period, {"period": period})[side] = int(value)
+    return [scores[period] for period in sorted(scores)]
+
+
+def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
+    if sport == "cbb":
+        plays = payload.get("plays") or []
+    else:
+        drives = payload.get("drives") or {}
+        all_drives = [*(drives.get("previous") or []), drives.get("current") or {}]
+        plays = [play for drive in all_drives for play in drive.get("plays") or []]
+
+    recent = []
+    seen = set()
+    for play in reversed(plays):
+        text = str(play.get("text") or play.get("shortText") or "").strip()
+        lower = text.lower()
+        if not text or lower.startswith(("start of", "end of")) or lower in ("start game", "end game", "halftime"):
+            continue
+        period = (play.get("period") or {}).get("number")
+        clock = (play.get("clock") or {}).get("displayValue") or ""
+        key = play.get("id") or (period, clock, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        recent.append({"text": text, "period": period, "clock": clock, "scoring": bool(play.get("scoringPlay"))})
+        if len(recent) == RECENT_PLAY_LIMIT:
+            break
+    return recent
+
+
+def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> dict:
+    league_url = ESPN_SCOREBOARD_URLS[sport].removesuffix("/scoreboard")
+    response = requests.get(f"{league_url}/summary", params={"event": event_id}, timeout=2)
+    response.raise_for_status()
+    payload = response.json()
+    boxscore = payload.get("boxscore")
+    if not isinstance(boxscore, dict):
+        boxscore = {}
+    return {
+        "plays": _recent_plays(payload, sport),
+        "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id)},
+    }
+
+
+TEAM_STAT_LABELS = {
+    "netPassingYards": "Passing yards",
+    "rushingYards": "Rushing yards",
+    "possessionTime": "Time of possession",
+    "fieldGoalsMade-fieldGoalsAttempted": "Field goals",
+    "threePointFieldGoalsMade-threePointFieldGoalsAttempted": "3-pointers",
+    "freeThrowsMade-freeThrowsAttempted": "Free throws",
+}
+PLAYER_GROUP_LABELS = {
+    "passing": "Passing", "rushing": "Rushing", "receiving": "Receiving", "fumbles": "Fumbles",
+    "defensive": "Defense", "interceptions": "Interceptions", "kickReturns": "Kick returns",
+    "puntReturns": "Punt returns", "kicking": "Kicking", "punting": "Punting",
+}
+
+
+def _team_stats(boxscore: dict, side_by_id: dict) -> list[dict]:
+    stats = {}
+    for team in boxscore.get("teams") or []:
+        side = side_by_id.get(str((team.get("team") or {}).get("id")))
+        if not side:
+            continue
+        for stat in team.get("statistics") or []:
+            name = stat.get("name")
+            label = TEAM_STAT_LABELS.get(name) or stat.get("label") or stat.get("displayName")
+            value = stat.get("displayValue", stat.get("value"))
+            if not isinstance(name, str) or not name or not label or value is None or value == "":
+                continue
+            text = str(value)
+            if name.endswith("Pct") and "%" not in text and text.replace(".", "", 1).isdigit():
+                text += "%"
+            stats.setdefault(name, {"label": label}).setdefault(side, text)
+    return list(stats.values())
+
+
+def _player_stats(boxscore: dict, side_by_id: dict) -> dict:
+    players = {"away": [], "home": []}
+    for team in boxscore.get("players") or []:
+        side = side_by_id.get(str((team.get("team") or {}).get("id")))
+        if not side:
+            continue
+        for group in team.get("statistics") or []:
+            labels = group.get("labels") or []
+            if not labels:
+                continue
+            descriptions = group.get("descriptions") or []
+            columns = [
+                {"label": label, "description": descriptions[index] if index < len(descriptions) else label}
+                for index, label in enumerate(labels)
+            ]
+            rows = []
+            for entry in group.get("athletes") or []:
+                athlete = entry.get("athlete") or {}
+                name = athlete.get("displayName") or athlete.get("shortName")
+                values = entry.get("stats") or []
+                if name and values and not entry.get("didNotPlay"):
+                    rows.append({
+                        "name": name,
+                        "values": [str(value) if value is not None and value != "" else None for value in values[:len(columns)]],
+                    })
+            if rows:
+                name = PLAYER_GROUP_LABELS.get(group.get("name")) or group.get("text") or "Box score"
+                players[side].append({"name": name, "columns": columns, "rows": rows})
+    return players
+
+
+def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
+    scoreboard = get_scoreboard_snapshot(game_date.strftime("%Y%m%d"), sport)
+    raw = next((event for event in scoreboard.data["events"] if str(event.get("id")) == event_id), None)
+    games = parse_games({"events": [raw]}, football=sport != "cbb") if raw else []
+    if not games:
+        raise HTTPException(status_code=404, detail="That game is unavailable on the selected date.")
+
+    game = games[0]
+    competition = raw["competitions"][0]
+    status_type = (competition.get("status") or {}).get("type") or {}
+    game["status_name"] = status_type.get("name")
+    game["url"] = espn_game_url(event_id, sport)
+    game["period_scores"] = _period_scores(competition)
+    for competitor in competition.get("competitors") or []:
+        side = competitor.get("homeAway")
+        if side in ("away", "home"):
+            game[f"{side}_abbr"] = (competitor.get("team") or {}).get("abbreviation")
+
+    summary = None
+    state = game["status_state"]
+    if state in ("in", "post"):
+        side_by_id = {game[f"{side}_team_id"]: side for side in ("away", "home") if game[f"{side}_team_id"]}
+        try:
+            summary = snapshots.get(
+                ("game-summary", sport, event_id, state),
+                lambda: _fetch_game_summary(sport, event_id, side_by_id),
+                ttl=5 if state == "in" else 1800,
+                max_stale=7200,
+            )
+        except (requests.RequestException, TypeError, ValueError, AttributeError) as exc:
+            logger.debug("Box score unavailable for %s %s (%s)", sport, event_id, type(exc).__name__)
+
+    response = {"game": game, "plays": None, "box_score": None, "summary_stale": False, "snapshot": scoreboard.metadata()}
+    if summary:
+        response.update(summary.data, summary_stale=summary.stale)
+    return response

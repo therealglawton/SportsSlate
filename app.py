@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from datetime import date as Date, datetime
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Path as PathParam, Query
 from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -11,6 +11,7 @@ import os
 from utils.dates import TZ, today_yyyymmdd_eastern
 from services.espn import urls_by_event_id
 from services.build import build_games_for_date
+from services.game_details import GameSport, get_game_details
 from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
 from services.pga_espn import get_pga_leaderboard
 from services.slate import SPORTS, Sport, get_live_slate
@@ -60,8 +61,8 @@ def ui():
     
     # Replace JS src (handles existing ?v=XX)
     html_content = re.sub(
-        r'src="/static/js/ui\.js(\?v=[^"]*)?',
-        f'src="/static/js/ui.js?v={APP_VERSION}',
+        r'src="/static/js/(ui|game_details)\.js(\?v=[^"]*)?',
+        lambda match: f'src="/static/js/{match[1]}.js?v={APP_VERSION}',
         html_content
     )
 
@@ -142,6 +143,11 @@ def games(
 @app.get("/api/live")
 def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(default=None)):
     return get_live_slate(sport or list(SPORTS), date or datetime.now(TZ).date())
+
+
+@app.get("/api/game-details/{sport}/{event_id}")
+def game_details(sport: GameSport, date: Date, event_id: str = PathParam(pattern=r"^[0-9]{1,20}$")):
+    return get_game_details(sport, event_id, date)
 
 
 # Optional: mount debug routes only when DEBUG=1

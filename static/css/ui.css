@@ -398,6 +398,360 @@ html.future td.thrill {
   background: linear-gradient(to right, rgba(220,38,38,.06), #fff 30%);
 }
 
+.game-card.has-game-details {
+  position: relative;
+}
+
+.game-card-details-trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+}
+
+.game-card-details-trigger:active {
+  transform: none;
+}
+
+.game-card-details-trigger:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+
+.game-card.has-game-details:hover {
+  border-top-color: #9ca3af;
+  border-right-color: #9ca3af;
+  border-bottom-color: #9ca3af;
+}
+
+.game-details {
+  box-sizing: border-box;
+  width: min(780px, calc(100% - 32px));
+  height: min(720px, 90vh);
+  height: min(720px, 90dvh);
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.game-details[open] {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+
+.game-details::backdrop {
+  background: rgb(17 24 39 / 52%);
+}
+
+.game-details [hidden] {
+  display: none;
+}
+
+.game-details-header, .game-details-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.game-details-header {
+  border-bottom: 1px solid var(--border);
+}
+
+.game-details-header h2 {
+  margin: 4px 0 0;
+  font-size: 21px;
+  line-height: 1.16;
+}
+
+.game-details-header button {
+  min-height: 44px;
+}
+
+.game-details-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#gameDetailsState.is-live {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #991b1b;
+  text-transform: uppercase;
+}
+
+.game-details-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 13px;
+  min-height: 0;
+  padding: 12px 16px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.game-details-score {
+  padding: 8px 16px;
+}
+
+.game-details-play-panel {
+  display: grid;
+  gap: 13px;
+}
+
+.game-details-play-panel > p {
+  margin: 0;
+}
+
+.game-details-plays ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.game-details-score .cfb-team-with-logo {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.game-details-score .cfb-team-label {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.game-details-possession-dot {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #15803d;
+}
+
+.game-details-possession-label {
+  margin: 0 0 6px;
+  color: #166534;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.game-details-status {
+  margin: 0;
+}
+
+.game-details-navigation {
+  border-bottom: 1px solid var(--border);
+}
+
+.game-details-sections {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+
+.game-details-stats-views {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+
+.game-details-sections button, .game-details-stats-views button {
+  min-height: 40px;
+  padding: 5px 10px;
+  color: var(--text);
+  background: #f8fafc;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.game-details-sections button[aria-pressed="true"],
+.game-details-stats-views button[aria-pressed="true"] {
+  background: #111827;
+  border-color: #111827;
+  color: #fff;
+}
+
+.game-details-periods table, .game-details-stat-table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.game-details-periods table {
+  table-layout: fixed;
+}
+
+.game-details-periods table + table {
+  margin-top: 4px;
+}
+
+.game-details-periods th:not(:first-child) {
+  box-sizing: border-box;
+  width: 3.1em;
+}
+
+.game-details-periods th, .game-details-periods td,
+.game-details-stat-table th, .game-details-stat-table td {
+  padding: 6px 7px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.game-details-periods th:first-child, .game-details-stat-table th:first-child { text-align: left; }
+.game-details-periods thead th, .game-details-stat-table thead th { background: #f8fafc; }
+.game-details-periods thead th {
+  position: static;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.game-details-periods .game-details-total { font-size: 17px; font-weight: 800; }
+.game-details-periods .game-details-period-current { background: #eff6ff; }
+
+.game-details-team-stats th, .game-details-team-stats td {
+  text-align: center;
+}
+
+.game-details-team-stats td:first-child, .game-details-team-stats thead th:first-child {
+  text-align: right;
+}
+
+.game-details-team-stats td:last-child {
+  text-align: left;
+}
+
+.game-details-team-stats thead th:last-child {
+  text-align: left;
+}
+
+.game-details-player-group + .game-details-player-group {
+  margin-top: 16px;
+}
+
+.game-details-player-group h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.game-details-player-scroll {
+  overflow-x: auto;
+}
+
+.game-details-player-scroll .game-details-stat-table {
+  white-space: nowrap;
+}
+
+.game-details-player-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  background: #fff;
+}
+
+.game-details-player-scroll thead th:first-child {
+  background: #f8fafc;
+}
+
+.game-details-plays h3 {
+  margin: 0 0 7px;
+  font-size: 15px;
+}
+
+.game-details-plays li {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 8px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.game-details-plays li .muted { font-size: 12px; }
+.game-details-footer { border-top: 1px solid var(--border); }
+.game-details-footer a { color: #1d4ed8; font-size: 13px; font-weight: 700; }
+
+@media (max-width: 640px) {
+  .game-details {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    height: 92vh;
+    height: 92dvh;
+    margin: 0;
+    border-radius: 18px 18px 0 0;
+  }
+  .game-details-footer {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .game-details-header, .game-details-score, .game-details-sections, .game-details-stats-views,
+  .game-details-body, .game-details-footer {
+    padding-inline: 12px;
+  }
+  .game-details-periods th:not(:first-child) {
+    width: 2.45em;
+  }
+  .game-details-periods th.game-details-total-heading {
+    width: 3.2em;
+  }
+  .game-details-periods th, .game-details-periods td {
+    padding: 4px 3px;
+  }
+  .game-details-score .cfb-team-logo {
+    width: 17px;
+    height: 17px;
+  }
+  .game-details-sections button, .game-details-stats-views button {
+    min-height: 44px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .game-details[open] { animation: game-details-enter .18s ease-out; }
+    @keyframes game-details-enter { from { transform: translateY(24px); opacity: .5; } }
+  }
+}
+
+@media (max-width: 420px) {
+  .game-details-periods thead th {
+    font-size: 11px;
+  }
+  .game-details-periods th:not(:first-child) {
+    width: 2.25em;
+  }
+  .game-details-periods th.game-details-total-heading {
+    width: 3.45em;
+  }
+  .game-details-score .cfb-team-with-logo {
+    gap: 4px;
+  }
+  .game-details-score .cfb-team-label {
+    font-size: 12px;
+  }
+}
+
 .live-slate-heading {
   margin: 18px 0 0;
   font-size: 20px;
@@ -484,11 +838,6 @@ html.future td.thrill {
   text-decoration: none;
 }
 
-.football-scoreboard:focus-visible {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
-}
-
 .football-score-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -496,10 +845,6 @@ html.future td.thrill {
   gap: 6px;
   padding: 6px 9px;
   background: #fff;
-}
-
-.football-scoreboard[href]:hover .football-score-row {
-  background: var(--rowHover);
 }
 
 .football-score-row .cfb-team-with-logo {
@@ -588,6 +933,12 @@ html.future td.thrill {
 
 .football-field-labels span:nth-child(2) { text-align: center; }
 .football-field-labels span:last-child { text-align: right; }
+
+.game-details .football-field-labels {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
 
 .football-last-play {
   margin: 0;
