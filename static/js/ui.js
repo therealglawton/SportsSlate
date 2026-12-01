@@ -22,16 +22,17 @@ const SPORT_TABS = {
   nfl: "tabNfl",
   cfb: "tabCfb",
   cbb: "tabCbb",
+  nba: "tabNba",
   pga: "tabPga",
 };
 const ALL_SPORTS = Object.keys(SPORT_TABS);
-const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", pga: "PGA Tour" };
+const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", pga: "PGA Tour" };
 const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 
 const state = {
   sport: "live",
   visibleSports: ALL_SPORTS,
-  games: [],            // CBB/CFB/NFL games
+  games: [],            // Basketball and football games
   mlbGames: [],         // MLB games
   predictionsAvailable: false,
   pgaDate: "",
@@ -625,34 +626,22 @@ function renderFootballLiveCard(card, game) {
   }
 }
 
-function buildCbbFinalScoreboard(g) {
+function buildMatchupScoreboard(game) {
   const board = document.createElement("div");
-  board.className = "cbb-final-board";
+  board.className = "matchup-scoreboard";
 
-  const awayRow = document.createElement("div");
-  awayRow.className = "cbb-final-row";
-  const awayLabel = document.createElement("div");
-  awayLabel.className = "cbb-final-team";
-  awayLabel.textContent = `${g.away || "Away"}`;
-  const awayScore = document.createElement("strong");
-  awayScore.className = "cbb-final-score";
-  awayScore.textContent = String(g.away_score ?? "—");
-  awayRow.appendChild(awayLabel);
-  awayRow.appendChild(awayScore);
-
-  const homeRow = document.createElement("div");
-  homeRow.className = "cbb-final-row";
-  const homeLabel = document.createElement("div");
-  homeLabel.className = "cbb-final-team";
-  homeLabel.textContent = `${g.home || "Home"}`;
-  const homeScore = document.createElement("strong");
-  homeScore.className = "cbb-final-score";
-  homeScore.textContent = String(g.home_score ?? "—");
-  homeRow.appendChild(homeLabel);
-  homeRow.appendChild(homeScore);
-
-  board.appendChild(awayRow);
-  board.appendChild(homeRow);
+  for (const [side, fallback] of [["away", "Away"], ["home", "Home"]]) {
+    const row = document.createElement("div");
+    row.className = "matchup-score-row";
+    const team = document.createElement("div");
+    team.className = "matchup-score-team";
+    team.textContent = game[side] || fallback;
+    const score = document.createElement("strong");
+    score.className = "matchup-score-value";
+    score.textContent = String(game[side + "_score"] ?? "—");
+    row.append(team, score);
+    board.appendChild(row);
+  }
   return board;
 }
 
@@ -901,15 +890,11 @@ function renderCards(games) {
   const focusKey = focusedGameDetailsKey(board);
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
+  const isNba = state.sport === "nba";
   board.innerHTML = "";
 
   if (!games.length) {
-    const sportLabel = {
-      cbb: "CBB",
-      cfb: "CFB",
-      nfl: "NFL",
-      mlb: "MLB",
-    }[state.sport] || "CBB";
+    const sportLabel = SPORT_LABELS[state.sport];
     board.innerHTML = `<div class="muted">No ${sportLabel} games for this date.</div>`;
     board.style.display = "block";
     const tbl = $("tbl");
@@ -953,6 +938,7 @@ function renderCards(games) {
       mainText = fmtPred(g);
     }
 
+    if (isNba && stateCls !== "upcoming") statusText = g.status_detail || statusText;
     card.classList.add(stateCls);
 
     if (isFootball && !futureMode && stateCls === "live") {
@@ -1072,7 +1058,7 @@ function renderCards(games) {
     const footer = document.createElement("div");
     footer.className = "footer";
 
-    if (!isFootball) {
+    if (state.sport === "cbb") {
       const thrill = document.createElement("span");
       const t = Number(g.kp_thrill);
       let thrillCls = "thrill";
@@ -1095,15 +1081,16 @@ function renderCards(games) {
     network.textContent = g.network || "";
     footer.appendChild(network);
 
-    if (stateCls !== "final") {
+    const showScoreboard = stateCls === "final" || (isNba && stateCls === "live");
+    if (!showScoreboard) {
       card.appendChild(matchup);
     }
     card.appendChild(status);
 
-    if (stateCls === "final") {
-      main.replaceChildren(buildCbbFinalScoreboard(g));
+    if (showScoreboard) {
+      main.replaceChildren(buildMatchupScoreboard(g));
     }
-    if (!isFootball || stateCls !== "upcoming") {
+    if (stateCls !== "upcoming" || (!isFootball && !isNba)) {
       card.appendChild(main);
     }
 

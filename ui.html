@@ -30,6 +30,7 @@
         <button id="tabNfl" class="tab" type="button" role="tab" aria-selected="false">NFL</button>
         <button id="tabCfb" class="tab" type="button" role="tab" aria-selected="false">CFB</button>
         <button id="tabCbb" class="tab" type="button" role="tab" aria-selected="false">CBB</button>
+        <button id="tabNba" class="tab" type="button" role="tab" aria-selected="false">NBA</button>
         <button id="tabPga" class="tab" type="button" role="tab" aria-selected="false">PGA</button>
       </div>
       <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog">Choose sports</button>
@@ -43,6 +44,7 @@
           <label><input type="checkbox" name="sport" value="nfl"> NFL</label>
           <label><input type="checkbox" name="sport" value="cfb"> College football</label>
           <label><input type="checkbox" name="sport" value="cbb"> College basketball</label>
+          <label><input type="checkbox" name="sport" value="nba"> NBA</label>
           <label><input type="checkbox" name="sport" value="pga"> PGA Tour</label>
         </div>
         <p id="sportPickerError" class="sport-picker-error" role="status" hidden>Choose at least one sport.</p>
@@ -140,7 +142,7 @@
       </div>
     </div>
 
-    <!-- CARD BOARD (JS will render here for MLB/NFL/CFB/CBB) -->
+    <!-- Game cards -->
     <div id="cardBoard" class="board"></div>
 
     <dialog id="gameDetails" class="game-details" aria-labelledby="gameDetailsTitle">

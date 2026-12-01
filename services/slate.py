@@ -11,8 +11,8 @@ from services.pga_espn import get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
 
-Sport = Literal["mlb", "nfl", "cfb", "cbb", "pga"]
-SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "pga")
+Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "pga"]
+SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "pga")
 UPCOMING_LIMIT = 6
 LOOKAHEAD_DAYS = 7
 logger = logging.getLogger(__name__)
@@ -129,7 +129,7 @@ def get_live_slate(sports: list[Sport], selected_date: date, *, now: datetime | 
         if len(upcoming) < UPCOMING_LIMIT and lookahead:
             start_date = selected_date + timedelta(days=1)
             # ESPN's monthly queries cover this window for less dense leagues.
-            # Basketball can hit ESPN's item limit in a month, so query it by day.
+            # College basketball can hit ESPN's monthly item limit, so query it by day.
             other_sports = [sport for sport in sports if sport != "cbb"]
             for month in dict.fromkeys((start_date.strftime("%Y%m"), end_date.strftime("%Y%m"))):
                 later, later_stale, later_unavailable = _load(other_sports, month, start_date)

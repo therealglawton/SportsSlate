@@ -26,7 +26,7 @@ test("basketball filters leave football games visible and survive switching spor
     state.filters.cbb.minThrill = 60;
     state.predictionsAvailable = true;
     const results = [];
-    for (const sport of ["cbb", "nfl", "cfb", "cbb"]) {
+    for (const sport of ["cbb", "nfl", "cfb", "nba", "cbb"]) {
       state.sport = sport;
       results.push(applyFilters([game]).length);
     }
@@ -34,7 +34,24 @@ test("basketball filters leave football games visible and survive switching spor
     results.push(applyFilters([game]).length);
     results.join(",")
   `, context);
-  assert.equal(counts, "0,1,1,0,1");
+  assert.equal(counts, "0,1,1,1,0,1");
+});
+
+test("NBA uses four quarters and honors saved sport selections", () => {
+  const context = loadUi();
+  const result = vm.runInContext(String.raw`
+    const defaults = getPersistedVisibleSports();
+    localStorage = { getItem: () => '["cbb", "nfl"]' };
+    const previous = getPersistedVisibleSports();
+    localStorage.getItem = () => '["nba"]';
+    const selected = getPersistedVisibleSports();
+    JSON.stringify({ defaults, previous, selected, periods: [1, 4, 5, 6].map((period) => gamePeriodLabel("nba", period)) });
+  `, context);
+  const { defaults, previous, selected, periods } = JSON.parse(result);
+  assert.ok(defaults.includes("nba"));
+  assert.deepEqual(previous, ["nfl", "cbb"]);
+  assert.deepEqual(selected, ["nba"]);
+  assert.deepEqual(periods, ["Q1", "Q4", "OT", "2OT"]);
 });
 
 test("live updates use one scoreboard request and failures preserve rendered scores", async () => {

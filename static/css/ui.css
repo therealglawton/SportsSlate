@@ -251,18 +251,16 @@ button.secondary {
 button:hover { filter: brightness(1.05); }
 button:active { transform: translateY(1px); }
 
-/* =====================================================
-   MLB MODE: hide CBB-only controls (WORKS with your new HTML wrappers)
-   ===================================================== */
-/* JS should set:
-   document.documentElement.classList.toggle("mlb", sport === "mlb");
-*/
+/* Hide prediction and conference controls outside their sports. */
 html.mlb #thrillGroup,
 html.mlb #confGroup,
 html.mlb #clearFilters,
 html.nfl #thrillGroup,
 html.nfl #confGroup,
 html.nfl #clearFilters,
+html.nba #thrillGroup,
+html.nba #confGroup,
+html.nba #clearFilters,
 html.cfb #thrillGroup {
   display: none !important;
 }
@@ -994,7 +992,7 @@ html.future td.thrill {
   text-transform: uppercase;
 }
 
-.cbb-final-board,
+.matchup-scoreboard,
 .mlb-live-board {
   display: grid;
   gap: 6px;
@@ -1004,7 +1002,7 @@ html.future td.thrill {
   background: #f9fafb;
 }
 
-.cbb-final-row,
+.matchup-score-row,
 .mlb-live-row {
   display: flex;
   align-items: center;
@@ -1012,7 +1010,7 @@ html.future td.thrill {
   gap: 8px;
 }
 
-.cbb-final-team,
+.matchup-score-team,
 .mlb-live-team {
   display: inline-flex;
   align-items: center;
@@ -1022,7 +1020,7 @@ html.future td.thrill {
   color: #111827;
 }
 
-.cbb-final-score,
+.matchup-score-value,
 .mlb-live-score {
   font-size: 20px;
   line-height: 1;
@@ -1102,13 +1100,13 @@ html.future td.thrill {
   gap: 8px;
 }
 
-.cbb-final-team {
+.matchup-score-team {
   font-size: 20px;
   font-weight: 900;
   color: #111827;
 }
 
-.cbb-final-score {
+.matchup-score-value {
   font-size: 24px;
   font-weight: 900;
   color: #111827;

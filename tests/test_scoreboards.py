@@ -162,6 +162,56 @@ class PgaTests(unittest.TestCase):
 class GameDetailsTests(unittest.TestCase):
     day = date(2025, 11, 15)
 
+    def test_nba_shares_the_scoreboard_and_uses_basketball_game_details(self):
+        event = game("123", "in")
+        competition = event["competitions"][0]
+        competition["status"]["type"]["shortDetail"] = "2:15 - OT"
+        for entrant, score, team_name in zip(
+            competition["competitors"], (98, 100), ("Indiana Pacers", "New York Knicks")
+        ):
+            entrant["team"]["displayName"] = team_name
+            entrant["score"] = str(score)
+            entrant["linescores"] = [{"period": i, "value": 20} for i in range(1, 6)]
+        scoreboard_response = Mock(status_code=200)
+        scoreboard_response.json.return_value = {"events": [event]}
+        summary_response = Mock()
+        summary_response.json.return_value = {
+            "plays": [{"text": "Makes a layup", "period": {"number": 5}, "scoringPlay": True}],
+            "boxscore": {
+                "teams": [{"team": {"id": "1"}, "statistics": [
+                    {"name": "assists", "label": "Assists", "displayValue": "19"},
+                ]}],
+                "players": [{"team": {"id": "2"}, "statistics": [{
+                    "labels": ["PTS"], "athletes": [{"athlete": {"displayName": "Home Player"}, "stats": ["25"]}],
+                }]}],
+            },
+        }
+        with (
+            patch.object(espn, "snapshots", SnapshotCache()),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(espn.requests, "get", side_effect=[scoreboard_response, summary_response]) as request,
+            patch.object(build, "fetch_fanmatch") as fanmatch,
+        ):
+            board = build.build_games_for_date("20251115", self.day.isoformat(), "nba")
+            card, = slate.get_live_slate(["nba"], self.day)["live"]
+            details = game_details.get_game_details("nba", "123", self.day)
+        fanmatch.assert_not_called()
+        base = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
+        self.assertEqual(request.call_args_list, [
+            call(base + "/scoreboard", params={"dates": "20251115", "limit": 500}, timeout=8),
+            call(base + "/summary", params={"event": "123"}, timeout=2),
+        ])
+        self.assertEqual((card["sport"], card["detail"], card["home_score"]), ("nba", "2:15 - OT", 100))
+        self.assertEqual(board["games"][0]["away_score"], 98)
+        overlay = details["game"]
+        self.assertNotIn("football_live", overlay)
+        self.assertEqual(overlay["home_full_name"], "New York Knicks")
+        self.assertEqual(overlay["url"], "https://www.espn.com/nba/game?gameId=123")
+        self.assertEqual([score["period"] for score in overlay["period_scores"]], [1, 2, 3, 4, 5])
+        self.assertEqual(details["plays"][0]["period"], 5)
+        self.assertEqual(details["box_score"]["team"][0], {"label": "Assists", "away": "19"})
+        self.assertEqual(details["box_score"]["players"]["home"][0]["rows"][0]["values"], ["25"])
+
     def test_basketball_final_retains_half_and_overtime_scores(self):
         event = game("123", "post")
         competitors = event["competitions"][0]["competitors"]

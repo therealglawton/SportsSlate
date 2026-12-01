@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games
 from services.snapshots import snapshots
 
-GameSport = Literal["nfl", "cfb", "cbb"]
+GameSport = Literal["nfl", "cfb", "cbb", "nba"]
 logger = logging.getLogger(__name__)
 RECENT_PLAY_LIMIT = 6
 
@@ -30,7 +30,7 @@ def _period_scores(competition: dict) -> list[dict]:
 
 
 def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
-    if sport == "cbb":
+    if sport in ("cbb", "nba"):
         plays = payload.get("plays") or []
     else:
         drives = payload.get("drives") or {}
@@ -138,7 +138,7 @@ def _player_stats(boxscore: dict, side_by_id: dict) -> dict:
 def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     scoreboard = get_scoreboard_snapshot(game_date.strftime("%Y%m%d"), sport)
     raw = next((event for event in scoreboard.data["events"] if str(event.get("id")) == event_id), None)
-    games = parse_games({"events": [raw]}, football=sport != "cbb") if raw else []
+    games = parse_games({"events": [raw]}, football=sport in ("nfl", "cfb")) if raw else []
     if not games:
         raise HTTPException(status_code=404, detail="That game is unavailable on the selected date.")
 

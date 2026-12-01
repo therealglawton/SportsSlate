@@ -1,4 +1,4 @@
-const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb"]);
+const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba"]);
 let activeGameDetails = null;
 
 function gameDetailsTitle(game) {
