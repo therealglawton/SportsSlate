@@ -459,7 +459,7 @@ class LiveSlateTests(unittest.TestCase):
             return event
 
         events = {
-            "cbb": [matchup("1", ("4", "23")), matchup("2", ("2", "3"))],
+            "cbb": [matchup("1", ("4", "23")), matchup("2", ("3", "4")), matchup("8", ("3", "22"))],
             "cfb": [matchup("3", ("1", "8")), matchup("4", ("4", "18"))],
             "nhl": [matchup("5", ("", ""))],
         }
@@ -473,8 +473,8 @@ class LiveSlateTests(unittest.TestCase):
         ):
             filtered = slate.get_live_slate(list(events), self.selected_date, now=self.now, major_only=True)
             unfiltered = slate.get_live_slate(list(events), self.selected_date, now=self.now)
-        self.assertEqual({card["id"] for card in filtered["live"]}, {"1", "3", "5", "6"})
-        self.assertEqual(len(unfiltered["live"]), 7)
+        self.assertEqual({card["id"] for card in filtered["live"]}, {"1", "2", "3", "4", "5", "6", "7"})
+        self.assertEqual(len(unfiltered["live"]), 8)
 
     def test_live_sort_prioritizes_late_games_then_probability_and_score_margin(self):
         def live_event(event_id, period, scores):

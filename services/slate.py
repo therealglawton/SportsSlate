@@ -188,7 +188,7 @@ def get_live_slate(
     def eligible(card: dict) -> bool:
         sport = card["sport"]
         conferences = MAJOR_CONFERENCES.get(sport)
-        return not major_only or conferences is None or all(
+        return not major_only or conferences is None or any(
             card.get(f"{side}_conference_id") in conferences
             or (sport == "cfb" and card.get(f"{side}_team_id") == NOTRE_DAME_TEAM_ID)
             for side in ("away", "home")
