@@ -381,22 +381,89 @@ function buildEspnProbability(game, chances, heading) {
   return section;
 }
 
-function renderGamePregame(selection) {
-  const container = $("gameDetailsPregamePanel");
-  container.replaceChildren();
-  const { game, sport } = selection;
-  if (!isGamePregame(game)) return;
-  if (selection.matchupPredictor) {
-    container.appendChild(buildEspnProbability(game, selection.matchupPredictor, "Matchup Predictor"));
+async function loadGameTorvik(selection) {
+  const { game, date } = selection;
+  const params = new URLSearchParams({ date, away: game.away || "", home: game.home || "" });
+  try {
+    selection.torvikMetrics = await fetchScoreData("/api/torvik/comparison?" + params, 8000);
+  } catch {
+    selection.torvikMetrics = null;
   }
-  const odds = game.pregame_odds;
+  if (activeGameDetails !== selection) return;
+  if (isGamePregame(selection.game)) renderGamePregame(selection);
+  else if (selection.section === "torvik") renderGameDetailsPanels(selection);
+}
+
+function buildTorvikComparison(selection) {
+  const section = document.createElement("div");
+  section.className = "game-details-torvik-comparison";
+  const heading = document.createElement("h3");
+  heading.textContent = "Torvik team comparison";
+  section.appendChild(heading);
+  const metrics = selection.torvikMetrics;
+  if (metrics === undefined) selection.torvikRequest ??= loadGameTorvik(selection);
   const note = document.createElement("p");
-  note.className = "muted game-details-odds-note";
+  note.className = "muted";
+  if (!metrics?.away && !metrics?.home) {
+    note.textContent = metrics === undefined ? "Loading Torvik ratings…" : "Torvik ratings are unavailable for this matchup.";
+    section.appendChild(note);
+    return section;
+  }
+
+  note.textContent = metrics.stale
+    ? "Last available national ranks · Tempo #1 is fastest"
+    : "National season ranks · Tempo #1 is fastest";
+  section.appendChild(note);
+  const table = document.createElement("table");
+  table.className = "game-details-stat-table game-details-team-stats game-details-torvik-table";
+  table.setAttribute("aria-label", "Torvik team metrics");
+  const header = table.createTHead().insertRow();
+  const { game } = selection;
+  gameStatHeading(header, game.away_full_name || game.away || "Away", "col");
+  gameStatHeading(header, "Metric", "col");
+  gameStatHeading(header, game.home_full_name || game.home || "Home", "col");
+  const body = table.createTBody();
+  const rows = [
+    ["rank", "Torvik overall"],
+    ["adj_offense_rank", "Adj. offense"],
+    ["adj_defense_rank", "Adj. defense"],
+    ["adj_tempo_rank", "Adj. tempo"],
+  ];
+  for (const [key, label] of rows) {
+    const row = body.insertRow();
+    const away = metrics.away?.[key];
+    const home = metrics.home?.[key];
+    row.insertCell().textContent = away == null ? "—" : "#" + away;
+    gameStatHeading(row, label, "row");
+    row.insertCell().textContent = home == null ? "—" : "#" + home;
+  }
+  section.appendChild(table);
+  return section;
+}
+
+function renderGamePregameOdds(container, selection) {
+  const { game, sport } = selection;
+  const odds = game.pregame_odds;
+  const section = document.createElement("section");
+  section.className = "game-details-pregame-odds";
+  section.setAttribute("aria-label", "Betting lines");
+  const headerBlock = document.createElement("div");
+  headerBlock.className = "game-details-probability-header";
+  const title = document.createElement("h3");
+  title.textContent = "Betting lines";
+  headerBlock.appendChild(title);
+  if (odds) {
+    const source = document.createElement("span");
+    source.textContent = odds.provider ? odds.provider + " via ESPN" : "ESPN";
+    headerBlock.appendChild(source);
+  }
+  section.appendChild(headerBlock);
+  container.appendChild(section);
   if (!odds) {
-    if (selection.receivedReply) {
-      note.textContent = "No pregame odds are available for this matchup.";
-      container.appendChild(note);
-    }
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "No betting lines available for this matchup.";
+    section.appendChild(note);
     return;
   }
 
@@ -423,7 +490,7 @@ function renderGamePregame(selection) {
       spread.appendChild(price);
     }
   }
-  container.appendChild(table);
+  section.appendChild(table);
 
   if (odds.total != null) {
     const total = document.createElement("div");
@@ -431,34 +498,54 @@ function renderGamePregame(selection) {
     const label = document.createElement("strong");
     label.textContent = "Total " + odds.total;
     total.appendChild(label);
-    for (const side of ["over", "under"]) {
-      const quote = document.createElement("span");
+    for (const [side, name] of [["over", "Over"], ["under", "Under"]]) {
       const price = odds[side + "_price"];
-      quote.textContent = (side === "over" ? "Over " : "Under ") + odds.total
-        + (price ? " (" + formatAmericanOdds(price) + ")" : "");
+      if (!price) continue;
+      const quote = document.createElement("span");
+      quote.textContent = name + " " + formatAmericanOdds(price);
       total.appendChild(quote);
     }
-    container.appendChild(total);
+    section.appendChild(total);
   }
+}
 
-  note.textContent = odds.provider ? "Odds via ESPN · " + odds.provider : "Odds via ESPN";
-  container.appendChild(note);
+function renderGamePregame(selection) {
+  const container = $("gameDetailsPregamePanel");
+  container.replaceChildren();
+  if (!isGamePregame(selection.game)) return;
+  const analytics = document.createElement("div");
+  analytics.className = "game-details-pregame-analytics";
+  if (selection.matchupPredictor) {
+    analytics.appendChild(buildEspnProbability(selection.game, selection.matchupPredictor, "Matchup Predictor"));
+  }
+  if (selection.sport === "cbb") analytics.appendChild(buildTorvikComparison(selection));
+
+  const layout = document.createElement("div");
+  layout.className = "game-details-pregame-layout";
+  if (analytics.childElementCount) layout.appendChild(analytics);
+  if (selection.game.pregame_odds || selection.receivedReply) renderGamePregameOdds(layout, selection);
+  container.appendChild(layout);
 }
 
 function renderGameDetailsPanels(selection) {
   const pregame = isGamePregame(selection.game);
   const showGameSections = !pregame && selection.sport !== "mlb";
   const showStats = showGameSections && selection.section === "stats";
-  const panel = pregame ? "pregame" : showStats ? "stats" : "plays";
+  const hasTorvik = selection.sport === "cbb" && selection.game.status_state === "in";
+  const showTorvik = hasTorvik && selection.section === "torvik";
+  const panel = pregame ? "pregame" : showStats ? "stats" : showTorvik ? "torvik" : "plays";
   const views = $("gameDetailsStatsViews");
+  const torvikPanel = $("gameDetailsTorvikPanel");
   $("gameDetailsNavigation").hidden = !pregame && !showGameSections;
   $("gameDetailsPregamePanel").hidden = !pregame;
-  $("gameDetailsPlayPanel").hidden = !showGameSections || showStats;
+  $("gameDetailsPlayPanel").hidden = !showGameSections || panel !== "plays";
   $("gameDetailsStatsPanel").hidden = !showStats;
+  torvikPanel.hidden = !showTorvik;
+  if (showTorvik) torvikPanel.replaceChildren(buildTorvikComparison(selection));
   views.hidden = !showStats;
   for (const button of $("gameDetails").querySelectorAll("[data-game-section]")) {
     const section = button.dataset.gameSection;
-    button.hidden = section === "pregame" ? !pregame : !showGameSections;
+    button.hidden = section === "pregame" ? !pregame : section === "torvik" ? !hasTorvik : !showGameSections;
     button.setAttribute("aria-pressed", String(!button.hidden && section === panel));
   }
   if (!showStats) return;

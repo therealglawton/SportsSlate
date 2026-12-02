@@ -48,6 +48,29 @@ class TorvikTests(unittest.TestCase):
         self.assertEqual(upcoming["PredTempo"], 69.5)
         self.assertEqual(upcoming["VisitorRank"], 4)
 
+    def test_team_ratings_match_espn_aliases_and_reuse_a_season_snapshot(self):
+        response = Mock(content=(
+            b"rank,team,oe Rank,de Rank,adjt\n"
+            b"3,Connecticut,7,2,68.1\n"
+            b"37,Mississippi,49,25,70.8\n"
+            b"50,Incomplete,NaN,30,69.7\n"
+            b"60,Other,80,1,70.8\n"
+        ))
+        with (
+            patch.object(torvik, "snapshots", SnapshotCache()),
+            patch.object(torvik.requests, "get", return_value=response) as get,
+        ):
+            comparison = torvik.get_team_comparison(date(2026, 12, 2), "UConn", "Ole Miss")
+            partial = torvik.get_team_comparison(date(2027, 2, 1), "Incomplete", "UConn")
+        get.assert_called_once_with("https://barttorvik.com/2027_team_results.csv", timeout=5)
+        self.assertEqual(comparison["away"], {
+            "rank": 3, "adj_offense_rank": 7, "adj_defense_rank": 2, "adj_tempo_rank": 3,
+        })
+        self.assertEqual(comparison["home"]["rank"], 37)
+        self.assertEqual(comparison["home"]["adj_tempo_rank"], 1)
+        self.assertIsNone(partial["away"])
+        self.assertEqual(partial["home"], comparison["away"])
+
 
 class SnapshotTests(unittest.TestCase):
     def test_concurrent_viewers_reuse_one_fetch(self):

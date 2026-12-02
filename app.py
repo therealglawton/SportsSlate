@@ -2,11 +2,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from datetime import date as Date, datetime
-from fastapi import FastAPI, Path as PathParam, Query
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query
 from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 import os
+import requests
 
 from utils.dates import TZ, today_yyyymmdd_eastern
 from services.espn import urls_by_event_id
@@ -15,6 +16,7 @@ from services.game_details import GameSport, get_game_details
 from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
 from services.pga_espn import get_pga_leaderboard
 from services.slate import SPORTS, Sport, get_live_slate
+from services.torvik import get_team_comparison
 
 app = FastAPI()
 
@@ -148,6 +150,14 @@ def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(defau
 @app.get("/api/game-details/{sport}/{event_id}")
 def game_details(sport: GameSport, date: Date, event_id: str = PathParam(pattern=r"^[0-9]{1,20}$")):
     return get_game_details(sport, event_id, date)
+
+
+@app.get("/api/torvik/comparison")
+def torvik_comparison(date: Date, away: str = Query(min_length=1, max_length=120), home: str = Query(min_length=1, max_length=120)):
+    try:
+        return get_team_comparison(date, away, home)
+    except (requests.RequestException, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Torvik ratings are temporarily unavailable.") from exc
 
 
 # Optional: mount debug routes only when DEBUG=1

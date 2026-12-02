@@ -695,15 +695,66 @@ html.future td.thrill {
   font-variant-numeric: tabular-nums;
 }
 
-.game-details-odds-note { margin: 9px 0 0; }
+.game-details-pregame-layout,
+.game-details-pregame-analytics {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  align-content: start;
+}
+
+@media (min-width: 700px) {
+  .game-details-pregame-layout:has(.game-details-pregame-analytics + .game-details-pregame-odds) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.game-details-pregame-odds,
+.game-details-pregame-analytics .game-details-torvik-comparison {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.game-details-pregame-odds .game-details-probability-header {
+  margin-bottom: 8px;
+}
+
+.game-details-pregame-odds > p {
+  margin: 0;
+}
+
+.game-details-pregame-layout table {
+  font-size: 12px;
+}
+
+.game-details-pregame-layout table th,
+.game-details-pregame-layout table td {
+  padding: 6px 5px;
+}
+
+.game-details-torvik-comparison h3 {
+  margin: 0 0 5px;
+  font-size: 15px;
+}
+
+.game-details-torvik-comparison p {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+
+.game-details-torvik-table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
 
 .game-details-probability {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
 }
-
-#gameDetailsPregamePanel .game-details-probability:not(:last-child) { margin-bottom: 14px; }
 
 .game-details-probability-header {
   display: flex;
