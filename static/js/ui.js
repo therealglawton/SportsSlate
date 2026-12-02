@@ -481,13 +481,21 @@ function fmtPred(g) {
   return `${String(g.away)} ${String(g.kp_away_pred)}-${String(g.kp_home_pred)} (${fmtPct(awayWP, 0)})`;
 }
 
+function roundedThrill(game) {
+  return Number.isFinite(game.kp_thrill) ? Math.round(game.kp_thrill) : NaN;
+}
+
+function thrillTier(thrill) {
+  return thrill >= 70 ? "high" : thrill >= 50 ? "mid" : "low";
+}
+
 function buildThrillLabel(game) {
   const label = document.createElement("span");
-  const thrill = game.kp_thrill;
+  const thrill = roundedThrill(game);
   const available = Number.isFinite(thrill);
-  const tier = thrill >= 65 ? "high" : thrill >= 40 ? "mid" : "low";
+  const tier = thrillTier(thrill);
   label.className = "thrill " + tier;
-  label.textContent = available ? `Thrill ${thrill.toFixed(1)}` : "Thrill —";
+  label.textContent = available ? `Thrill ${thrill}` : "Thrill —";
   return label;
 }
 
@@ -813,7 +821,7 @@ function setHeaderLabels() {
   const thThrill = document.querySelector('th[data-sort="thrill"]');
 
   if (thTime) thTime.textContent = "Start (Local)";
-  if (thKp) thKp.textContent = "Torvik";
+  if (thKp) thKp.textContent = "Projection";
   if (thThrill) thThrill.textContent = "Thrill";
 
   const arrow = state.sort.dir === "asc" ? " ▲" : " ▼";
@@ -882,20 +890,9 @@ function renderTable(games) {
     tr.appendChild(kp);
 
     const thrill = document.createElement("td");
-    const t = g.kp_thrill ?? NaN;
-    let cls = "thrill";
-
-    if (Number.isFinite(t)) {
-      if (t >= 65) cls += " high";
-      else if (t >= 40) cls += " mid";
-      else cls += " low";
-      thrill.textContent = t.toFixed(1);
-    } else {
-      thrill.textContent = "—";
-      cls += " low";
-    }
-
-    thrill.className = cls;
+    const score = roundedThrill(g);
+    thrill.className = "thrill " + thrillTier(score);
+    thrill.textContent = Number.isFinite(score) ? String(score) : "—";
     tr.appendChild(thrill);
 
     tbody.appendChild(tr);
@@ -1032,7 +1029,7 @@ function renderCards(games) {
         if (g.kp_found && isGamePregame(g)) {
           const projection = document.createElement("div");
           projection.className = "sub";
-          projection.textContent = "Torvik: " + fmtPred(g);
+          projection.textContent = fmtPred(g);
           card.appendChild(projection);
         }
         appendPregameSpread(card, state.sport, g);
@@ -1077,9 +1074,7 @@ function renderCards(games) {
 
     const main = document.createElement("div");
     main.className = "main";
-    main.textContent = state.sport === "cbb" && isGamePregame(g) && g.kp_found
-      ? "Torvik: " + mainText
-      : mainText;
+    main.textContent = mainText;
 
     const footer = document.createElement("div");
     footer.className = "footer";
@@ -1845,7 +1840,7 @@ function applyFilters(games) {
 
   return games.filter((g) => {
     if (minT > 0) {
-      const t = g.kp_thrill ?? NaN;
+      const t = roundedThrill(g);
       if (!Number.isFinite(t) || t < minT) return false;
     }
 

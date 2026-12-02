@@ -170,7 +170,7 @@ def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb") -> di
         result["prediction_source"] = "torvik"
         result["predictions_available"] = any(game["kp_found"] for game in games)
         if games and projections is None:
-            result["warning"] = "Torvik projections are temporarily unavailable."
+            result["warning"] = "Projections are temporarily unavailable."
         elif any(not game["kp_found"] for game in games):
-            result["warning"] = "Some games have no Torvik projection."
+            result["warning"] = "Some games have no projection."
     return result
