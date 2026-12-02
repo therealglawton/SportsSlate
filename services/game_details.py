@@ -172,7 +172,17 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     competition = raw["competitions"][0]
     status_type = (competition.get("status") or {}).get("type") or {}
     game["url"] = mlb_game_url(event_id) if sport == "mlb" else espn_game_url(event_id, sport)
-    game["period_scores"] = _period_scores(competition)
+    period_scores = _period_scores(competition)
+    if sport == "cbb" and game["status_state"] == "in" and game["period"] == 1:
+        # All points scored so far belong to H1, even if ESPN's line score lags.
+        first_half = period_scores[0] if period_scores and period_scores[0]["period"] == 1 else {"period": 1}
+        for side in ("away", "home"):
+            score = game[f"{side}_score"]
+            if score is not None:
+                first_half[side] = score
+        if len(first_half) > 1 and (not period_scores or period_scores[0] is not first_half):
+            period_scores.insert(0, first_half)
+    game["period_scores"] = period_scores
     competitors = competition.get("competitors") or []
     for competitor in competitors:
         side = competitor.get("homeAway")
