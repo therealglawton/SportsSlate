@@ -84,6 +84,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "home": game["home"],
                 "away_full_name": game["away_full_name"],
                 "home_full_name": game["home_full_name"],
+                "away_rank": game["away_rank"],
+                "home_rank": game["home_rank"],
                 "url": mlb_game_url(game["event_id"]) if sport == "mlb" else espn_game_url(game["event_id"], sport),
                 "state": game["status_state"],
                 "status_name": game["status_name"],

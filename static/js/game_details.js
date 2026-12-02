@@ -2,8 +2,8 @@ const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", "nhl"]);
 let activeGameDetails = null;
 
 function gameDetailsTitle(game) {
-  const away = game.away_full_name || game.away;
-  const home = game.home_full_name || game.home;
+  const away = rankedTeamName(game, "away", game.away_full_name || game.away);
+  const home = rankedTeamName(game, "home", game.home_full_name || game.home);
   return away && home ? away + " at " + home : (game.title || away || home || "Game details");
 }
 
@@ -174,8 +174,14 @@ function gamePeriodLabel(sport, period, statusDetail = "") {
   return period === regulation + 1 ? "OT" : (period - regulation) + "OT";
 }
 
+function rankedTeamName(game, side, name = game[side]) {
+  const rank = game[side + "_rank"];
+  return name && Number.isInteger(rank) && rank >= 1 && rank <= 25 ? `#${rank} ${name}` : name;
+}
+
 function gameTeamName(game, side) {
-  return game[side + "_full_name"] || game[side] || (side === "away" ? "Away" : "Home");
+  return rankedTeamName(game, side, game[side + "_full_name"] || game[side])
+    || (side === "away" ? "Away" : "Home");
 }
 
 function gameStatHeading(row, label, scope, description = "") {

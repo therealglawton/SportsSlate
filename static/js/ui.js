@@ -523,11 +523,11 @@ function buildCfbMatchupBlock(g) {
 
   const awayRow = document.createElement("div");
   awayRow.className = "cfb-matchup-row";
-  awayRow.appendChild(buildFootballTeamWithLogo(g.away, g.away_logo));
+  awayRow.appendChild(buildFootballTeamWithLogo(rankedTeamName(g, "away"), g.away_logo));
 
   const homeRow = document.createElement("div");
   homeRow.className = "cfb-matchup-row";
-  homeRow.appendChild(buildFootballTeamWithLogo(g.home, g.home_logo));
+  homeRow.appendChild(buildFootballTeamWithLogo(rankedTeamName(g, "home"), g.home_logo));
 
   container.appendChild(awayRow);
   container.appendChild(homeRow);
@@ -647,7 +647,7 @@ function buildMatchupScoreboard(game) {
     row.className = "matchup-score-row";
     const team = document.createElement("div");
     team.className = "matchup-score-team";
-    team.textContent = game[side] || fallback;
+    team.textContent = rankedTeamName(game, side) || fallback;
     const score = document.createElement("strong");
     score.className = "matchup-score-value";
     score.textContent = String(game[side + "_score"] ?? "—");
@@ -853,10 +853,10 @@ function renderTable(games) {
         a.href = href;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.textContent = `${g.away} @ ${g.home}`;
+        a.textContent = `${rankedTeamName(g, "away")} @ ${rankedTeamName(g, "home")}`;
         matchup.appendChild(a);
       } else {
-        matchup.textContent = `${g.away} @ ${g.home}`;
+        matchup.textContent = `${rankedTeamName(g, "away")} @ ${rankedTeamName(g, "home")}`;
       }
     }
     tr.appendChild(matchup);
@@ -961,7 +961,7 @@ function renderCards(games) {
     if (state.sport === "cfb" && hasTeamLogos) {
       matchup.appendChild(buildCfbMatchupBlock(g));
     } else {
-      matchup.textContent = g.away + " @ " + g.home;
+      matchup.textContent = rankedTeamName(g, "away") + " @ " + rankedTeamName(g, "home");
     }
 
     // FUTURE MODE: schedule tiles only (no KP/thrill/score text)
@@ -993,7 +993,7 @@ function renderCards(games) {
 
         const awayRow = document.createElement("div");
         awayRow.className = "future-cbb-team away";
-        awayRow.textContent = g.away || "Away";
+        awayRow.textContent = rankedTeamName(g, "away") || "Away";
 
         const sep = document.createElement("div");
         sep.className = "future-cbb-sep";
@@ -1001,7 +1001,7 @@ function renderCards(games) {
 
         const homeRow = document.createElement("div");
         homeRow.className = "future-cbb-team home";
-        homeRow.textContent = g.home || "Home";
+        homeRow.textContent = rankedTeamName(g, "home") || "Home";
 
         matchupWrap.appendChild(awayRow);
         matchupWrap.appendChild(sep);
@@ -2037,7 +2037,9 @@ function renderLiveSlate(data) {
 
     const title = document.createElement("strong");
     title.className = "live-now-matchup";
-    title.textContent = game.title;
+    title.textContent = game.away && game.home
+      ? rankedTeamName(game, "away") + " @ " + rankedTeamName(game, "home")
+      : game.title;
     card.append(header, title);
     if (live.length && game.away_score != null && game.home_score != null) {
       const score = document.createElement("strong");

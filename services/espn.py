@@ -153,6 +153,7 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
         home = away = None
         home_full_name = away_full_name = None
         home_score = away_score = None
+        ranks = {}
         home_conf = {"id": "", "name": "", "short": ""}
         away_conf = {"id": "", "name": "", "short": ""}
         home_team_id = ""
@@ -187,6 +188,9 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
                 score = None
 
             conf = _extract_conference(team)
+            rank = (c.get("curatedRank") or {}).get("current")
+            if type(rank) is int and 1 <= rank <= 25:
+                ranks[side] = rank
 
             if side == "home":
                 home = name
@@ -240,6 +244,8 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
             "home": home,
             "away_full_name": away_full_name,
             "home_full_name": home_full_name,
+            "away_rank": ranks.get("away"),
+            "home_rank": ranks.get("home"),
             "away_team_id": away_team_id,
             "home_team_id": home_team_id,
             "away_logo": away_logo,
