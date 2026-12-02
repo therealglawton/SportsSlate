@@ -1,16 +1,15 @@
 # services/build.py
 import json
 import logging
-import sqlite3
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import HTTPException
+import requests
+
 from normalize import matchup_key, normalize_team
 from utils.dates import kp_date, is_future_yyyymmdd_eastern
 from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
-from services.kenpom import fetch_fanmatch
-from services.snapshots import snapshots
+from services.torvik import fetch_projections
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +42,7 @@ def _find_kp_match_for_espn_game(e: dict, kp_by_key: dict[str, dict], kp_by_team
     if kp:
         return kp, False
 
-    # Fallback for occasional ESPN/KenPom home-away inversion on neutral-site style listings.
+    # Fallback for occasional ESPN/projection home-away inversion on neutral-site style listings.
     pair_key = _teamset_key(e.get("away"), e.get("home"))
     candidates = kp_by_teamset.get(pair_key) or []
     if len(candidates) != 1:
@@ -123,30 +122,21 @@ def _attach_conf_fields(out_game: dict, e: dict) -> dict:
     return out_game
 
 
-def _fanmatch_or_none(date_kp: str) -> list[dict] | None:
-    try:
-        return fetch_fanmatch(date_kp)
-    except (HTTPException, sqlite3.Error, OSError) as exc:
-        logger.warning("KenPom predictions unavailable for %s (%s)", date_kp, type(exc).__name__)
-        return None
-
-
 def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb") -> dict:
     scoreboard = get_scoreboard_snapshot(date_espn, sport)
     football = sport in ("cfb", "nfl")
     espn_games = parse_games(scoreboard.data, football=football)
     future = is_future_yyyymmdd_eastern(date_espn)
     date_kp = kp_date(date_kp)
-    fanmatch = None
-    if sport == "cbb" and not future and espn_games:
-        fanmatch = snapshots.get(
-            ("fanmatch", date_kp),
-            lambda: _fanmatch_or_none(date_kp),
-            30,
-        ).data
+    projections = None
+    if sport == "cbb" and espn_games:
+        try:
+            projections = fetch_projections(date_kp)
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Torvik projections unavailable for %s (%s)", date_kp, type(exc).__name__)
 
-    kp_by_key = _kp_by_key(fanmatch or [])
-    kp_by_teamset = _kp_by_teamset(fanmatch or [])
+    kp_by_key = _kp_by_key(projections or [])
+    kp_by_teamset = _kp_by_teamset(projections or [])
     games = []
     for event in espn_games:
         kp, flipped = _find_kp_match_for_espn_game(event, kp_by_key, kp_by_teamset)
@@ -177,11 +167,10 @@ def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb") -> di
     if future:
         result["mode"] = "future"
     if sport == "cbb":
-        result["predictions_available"] = fanmatch is not None
-        if future:
-            result["warning"] = "Future date: KenPom data is not available until game day."
-        elif games and fanmatch is None:
-            result["warning"] = "KenPom predictions are temporarily unavailable."
+        result["prediction_source"] = "torvik"
+        result["predictions_available"] = any(game["kp_found"] for game in games)
+        if games and projections is None:
+            result["warning"] = "Torvik projections are temporarily unavailable."
         elif any(not game["kp_found"] for game in games):
-            result["warning"] = "Some games have no KenPom prediction."
+            result["warning"] = "Some games have no Torvik projection."
     return result

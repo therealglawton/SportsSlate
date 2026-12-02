@@ -6,7 +6,7 @@ from unittest.mock import Mock, call, patch
 
 from fastapi import HTTPException
 
-from services import build, espn, espn_analytics, game_details, mlb_espn, pga_espn, slate
+from services import build, espn, espn_analytics, game_details, mlb_espn, pga_espn, slate, torvik
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -22,6 +22,31 @@ def game(event_id, state, start="2025-11-15T19:00:00Z", situation=None):
     if situation is not None:
         competition["situation"] = situation
     return {"id": event_id, "competitions": [competition]}
+
+
+class TorvikTests(unittest.TestCase):
+    def test_season_cache_preserves_pregame_odds_for_completed_games(self):
+        row = [None] * 55
+        row[:9] = ["game-id", "12/1/26", "", "", "Duke -2.0, 77-75 (58%)", 80.5, 0, 0, "Duke"]
+        row[12:15] = [1, 77, "Florida"]
+        row[18:21] = [0, 75, 69.5]
+        row[23] = 1
+        row[46:48] = [4, 11]
+        future = row.copy()
+        future[1], future[12], future[18], future[23] = "12/5/26", 0.575, 0.425, 0
+        response = Mock()
+        response.json.return_value = [row, future]
+        with (
+            patch.object(torvik, "snapshots", SnapshotCache()),
+            patch.object(torvik.requests, "get", return_value=response) as get,
+        ):
+            completed, = torvik.fetch_projections("2026-12-01")
+            upcoming, = torvik.fetch_projections("2026-12-05")
+        get.assert_called_once_with("https://barttorvik.com/2027_super_sked.json", timeout=5)
+        self.assertEqual(completed["HomeWP"], 42)
+        self.assertEqual(upcoming["HomeWP"], 42.5)
+        self.assertEqual(upcoming["PredTempo"], 69.5)
+        self.assertEqual(upcoming["VisitorRank"], 4)
 
 
 class SnapshotTests(unittest.TestCase):
@@ -88,33 +113,31 @@ class ScoreboardTests(unittest.TestCase):
         self.assertEqual(result["mode"], "future")
         self.assertEqual(result["games"][0]["start_utc"], "2025-11-15T19:00:00Z")
 
-    def test_kenpom_failure_leaves_real_scores_available(self):
+    def test_torvik_failure_leaves_real_scores_available(self):
         snapshot = Snapshot({"events": [game("live", "in")]}, 123)
         with (
             patch.object(build, "get_scoreboard_snapshot", return_value=snapshot) as scoreboard,
-            patch.object(build, "snapshots", SnapshotCache()),
-            patch.object(build, "fetch_fanmatch", side_effect=HTTPException(502)) as kenpom,
+            patch.object(build, "fetch_projections", side_effect=ValueError("invalid upstream payload")) as torvik,
             self.assertLogs("services.build"),
         ):
             result = build.build_games_for_date("20251115", "2025-11-15", "cbb")
         scoreboard.assert_called_once()
-        kenpom.assert_called_once()
+        torvik.assert_called_once()
         self.assertFalse(result["predictions_available"])
         self.assertEqual(result["games"][0]["home_score"], 7)
         self.assertFalse(result["games"][0]["kp_found"])
 
-    def test_unmatched_kenpom_teams_do_not_trigger_a_second_fetch(self):
+    def test_unmatched_torvik_teams_do_not_trigger_a_second_fetch(self):
         snapshot = Snapshot({"events": [game("matched", "in"), game("unmatched", "post")]}, 123)
         snapshot.data["events"][1]["competitions"][0]["competitors"][0]["team"]["shortDisplayName"] = "Packers"
         prediction = {"Visitor": "Lions", "Home": "Bills", "VisitorPred": 80, "HomePred": 77, "HomeWP": 42}
         with (
             patch.object(build, "get_scoreboard_snapshot", return_value=snapshot) as scoreboard,
-            patch.object(build, "snapshots", SnapshotCache()),
-            patch.object(build, "fetch_fanmatch", return_value=[prediction]) as kenpom,
+            patch.object(build, "fetch_projections", return_value=[prediction]) as torvik,
         ):
             result = build.build_games_for_date("20251115", "2025-11-15", "cbb")
         scoreboard.assert_called_once()
-        kenpom.assert_called_once()
+        torvik.assert_called_once()
         self.assertTrue(result["predictions_available"])
         self.assertEqual([row["kp_found"] for row in result["games"]], [True, False])
         self.assertEqual(result["games"][0]["kp_home_wp"], 58)
@@ -191,12 +214,12 @@ class GameDetailsTests(unittest.TestCase):
             patch.object(espn, "snapshots", SnapshotCache()),
             patch.object(game_details, "snapshots", SnapshotCache()),
             patch.object(espn.requests, "get", side_effect=[scoreboard_response, summary_response]) as request,
-            patch.object(build, "fetch_fanmatch") as fanmatch,
+            patch.object(build, "fetch_projections") as projections,
         ):
             board = build.build_games_for_date("20251115", self.day.isoformat(), "nba")
             card, = slate.get_live_slate(["nba"], self.day)["live"]
             details = game_details.get_game_details("nba", "123", self.day)
-        fanmatch.assert_not_called()
+        projections.assert_not_called()
         base = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
         self.assertEqual(request.call_args_list, [
             call(base + "/scoreboard", params={"dates": "20251115", "limit": 500}, timeout=8),

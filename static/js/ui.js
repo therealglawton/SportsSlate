@@ -469,7 +469,7 @@ function fmtPred(g) {
     return detail ? `${a}-${h} (${detail})` : `${a}-${h}`;
   }
 
-  // Pregame: use KenPom prediction if present
+  // Pregame: use the Torvik projection if present
   if (g.kp_home_pred == null || g.kp_away_pred == null || g.kp_home_wp == null) return "—";
 
   const homeWP = Number(g.kp_home_wp);
@@ -479,6 +479,16 @@ function fmtPred(g) {
     return `${String(g.home)} ${String(g.kp_home_pred)}-${String(g.kp_away_pred)} (${fmtPct(homeWP, 0)})`;
   }
   return `${String(g.away)} ${String(g.kp_away_pred)}-${String(g.kp_home_pred)} (${fmtPct(awayWP, 0)})`;
+}
+
+function buildThrillLabel(game) {
+  const label = document.createElement("span");
+  const thrill = game.kp_thrill;
+  const available = Number.isFinite(thrill);
+  const tier = thrill >= 65 ? "high" : thrill >= 40 ? "mid" : "low";
+  label.className = "thrill " + tier;
+  label.textContent = available ? `Thrill ${thrill.toFixed(1)}` : "Thrill —";
+  return label;
 }
 
 function fmtFinalScoreWithTeams(g) {
@@ -726,7 +736,7 @@ function getSortValue(g, key) {
   }
   if (key === "kp") return winnerWP(g);
   if (key === "thrill") {
-    const n = Number(g.kp_thrill);
+    const n = g.kp_thrill ?? NaN;
     return Number.isFinite(n) ? n : null;
   }
   return null;
@@ -803,7 +813,7 @@ function setHeaderLabels() {
   const thThrill = document.querySelector('th[data-sort="thrill"]');
 
   if (thTime) thTime.textContent = "Start (Local)";
-  if (thKp) thKp.textContent = "KenPom";
+  if (thKp) thKp.textContent = "Torvik";
   if (thThrill) thThrill.textContent = "Thrill";
 
   const arrow = state.sort.dir === "asc" ? " ▲" : " ▼";
@@ -872,7 +882,7 @@ function renderTable(games) {
     tr.appendChild(kp);
 
     const thrill = document.createElement("td");
-    const t = Number(g.kp_thrill);
+    const t = g.kp_thrill ?? NaN;
     let cls = "thrill";
 
     if (Number.isFinite(t)) {
@@ -964,7 +974,7 @@ function renderCards(games) {
       matchup.textContent = rankedTeamName(g, "away") + " @ " + rankedTeamName(g, "home");
     }
 
-    // FUTURE MODE: schedule tiles only (no KP/thrill/score text)
+    // Future games use compact schedule tiles.
     if (futureMode) {
       const statusDetail = String(g.status_detail || "").toLowerCase();
       const kickoffText = (statusDetail.includes("tba") || !g.start_utc)
@@ -1015,10 +1025,16 @@ function renderCards(games) {
         const network = document.createElement("span");
         network.className = "network";
         network.textContent = g.network || "No TV listed";
-        meta.appendChild(network);
+        meta.append(buildThrillLabel(g), network);
 
         card.appendChild(head);
         card.appendChild(matchup);
+        if (g.kp_found && isGamePregame(g)) {
+          const projection = document.createElement("div");
+          projection.className = "sub";
+          projection.textContent = "Torvik: " + fmtPred(g);
+          card.appendChild(projection);
+        }
         appendPregameSpread(card, state.sport, g);
         card.appendChild(meta);
 
@@ -1061,29 +1077,14 @@ function renderCards(games) {
 
     const main = document.createElement("div");
     main.className = "main";
-    main.textContent = mainText;
+    main.textContent = state.sport === "cbb" && isGamePregame(g) && g.kp_found
+      ? "Torvik: " + mainText
+      : mainText;
 
     const footer = document.createElement("div");
     footer.className = "footer";
 
-    if (state.sport === "cbb") {
-      const thrill = document.createElement("span");
-      const t = Number(g.kp_thrill);
-      let thrillCls = "thrill";
-
-      if (Number.isFinite(t)) {
-        if (t >= 65) thrillCls += " high";
-        else if (t >= 40) thrillCls += " mid";
-        else thrillCls += " low";
-        thrill.textContent = `Thrill ${t.toFixed(1)}`;
-      } else {
-        thrill.textContent = "Thrill —";
-        thrillCls += " low";
-      }
-
-      thrill.className = thrillCls;
-      footer.appendChild(thrill);
-    }
+    if (state.sport === "cbb") footer.appendChild(buildThrillLabel(g));
 
     const network = document.createElement("span");
     network.textContent = g.network || "";
@@ -1844,7 +1845,7 @@ function applyFilters(games) {
 
   return games.filter((g) => {
     if (minT > 0) {
-      const t = Number(g.kp_thrill);
+      const t = g.kp_thrill ?? NaN;
       if (!Number.isFinite(t) || t < minT) return false;
     }
 
@@ -2163,7 +2164,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     const status = [];
     if (data.snapshot?.stale) status.push("Scores may be out of date. Showing the last available scores.");
     if (sport === "live") status.push(slateStatus(data));
-    if (sport === "cbb" && data.mode !== "future" && data.warning) status.push(data.warning);
+    if (sport === "cbb" && data.warning) status.push(data.warning);
     setScoreStatus(status.filter(Boolean).join(" "));
     state.hasData = true;
     setPollingMode(pollMode);

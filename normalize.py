@@ -78,6 +78,11 @@ def normalize_team(name: str | None) -> str:
         "nc central": "north carolina central",
         "md eastern": "maryland eastern shore",
         "sc upstate": "usc upstate",
+        "lsu n orleans": "new orleans",
+        "s indiana": "southern indiana",
+        "siue": "siu edwardsville",
+        "kansas city": "umkc",
+        "csu northridge": "cal st northridge",
     }
     if s in exact:
         return exact[s]
@@ -128,7 +133,9 @@ def normalize_team(name: str | None) -> str:
         "se missouri": "southeast missouri",          # <-- FIXED (one-hop)
         "so indiana": "southern indiana",
         "bakersfield": "cal st bakersfield",
-        "csu northridge": "csun",
+        "csun": "cal st northridge",
+        "nicholls state": "nicholls",
+        "mcneese state": "mcneese",
         "ca baptist": "cal baptist",
         "fullerton": "cal st fullerton",
         "southeast missouri state": "southeast missouri",
