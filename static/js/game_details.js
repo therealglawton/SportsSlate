@@ -1,4 +1,4 @@
-const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba"]);
+const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", "nhl"]);
 let activeGameDetails = null;
 
 function gameDetailsTitle(game) {
@@ -165,12 +165,12 @@ async function refreshGameDetails(force = false) {
   }
 }
 
-function gamePeriodLabel(sport, period) {
+function gamePeriodLabel(sport, period, statusDetail = "") {
   if (!Number.isInteger(period) || period < 1) return "";
   if (sport === "mlb") return String(period);
-  const halves = sport === "cbb";
-  const regulation = halves ? 2 : 4;
-  if (period <= regulation) return (halves ? "H" : "Q") + period;
+  const [regulation, prefix] = sport === "nhl" ? [3, "P"] : sport === "cbb" ? [2, "H"] : [4, "Q"];
+  if (period <= regulation) return prefix + period;
+  if (sport === "nhl" && period === 5 && /\b(?:SO|shootout)\b/i.test(statusDetail)) return "SO";
   return period === regulation + 1 ? "OT" : (period - regulation) + "OT";
 }
 
@@ -198,13 +198,14 @@ function renderGamePeriodScores(selection) {
     const periods = scores.slice(offset, offset + 6);
     const showTotal = offset === 0;
     const table = document.createElement("table");
-    const label = sport === "mlb" ? "Score by inning" : sport === "cbb" ? "Score by half" : "Score by quarter";
+    const label = sport === "mlb" ? "Score by inning" : sport === "cbb" ? "Score by half"
+      : sport === "nhl" ? "Score by period" : "Score by quarter";
     const continuation = sport === "mlb" ? "Remaining innings" : "Additional overtime periods";
     table.setAttribute("aria-label", offset ? continuation : periods.length ? label : "Game score");
     const header = table.createTHead().insertRow();
     gameStatHeading(header, "Team", "col");
     for (const { period } of periods) {
-      const cell = gameStatHeading(header, gamePeriodLabel(sport, period), "col");
+      const cell = gameStatHeading(header, gamePeriodLabel(sport, period, game.status_detail), "col");
       if (game.status_state === "in" && period === game.period) cell.classList.add("game-details-period-current");
     }
     if (showTotal) gameStatHeading(header, "Total", "col").classList.add("game-details-total-heading");
@@ -526,7 +527,7 @@ function renderGameDetails(selection, status) {
     const item = document.createElement("li");
     const time = document.createElement("span");
     time.className = "muted";
-    time.textContent = [gamePeriodLabel(sport, play.period), play.clock].filter(Boolean).join(" · ");
+    time.textContent = [gamePeriodLabel(sport, play.period, game.status_detail), play.clock].filter(Boolean).join(" · ");
     const description = document.createElement(play.scoring ? "strong" : "span");
     description.textContent = play.text;
     item.append(time, description);

@@ -23,16 +23,18 @@ const SPORT_TABS = {
   cfb: "tabCfb",
   cbb: "tabCbb",
   nba: "tabNba",
+  nhl: "tabNhl",
   pga: "tabPga",
 };
 const ALL_SPORTS = Object.keys(SPORT_TABS);
-const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", pga: "PGA Tour" };
+const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", pga: "PGA Tour" };
 const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 
 const state = {
   sport: "live",
   visibleSports: ALL_SPORTS,
-  games: [],            // Basketball and football games
+  liveMajorOnly: false,
+  games: [],            // Basketball, football, and hockey games
   mlbGames: [],         // MLB games
   predictionsAvailable: false,
   pgaDate: "",
@@ -127,6 +129,8 @@ function setSport(sport, date = "") {
   renderSportTabs();
   const heading = $("liveSlateHeading");
   if (heading && sport !== "live") heading.hidden = true;
+  const majorFilter = $("liveMajorFilter");
+  if (majorFilter) majorFilter.hidden = sport !== "live";
 
   const isCbb = sport === "cbb";
   const isPga = sport === "pga";
@@ -172,6 +176,11 @@ function setSport(sport, date = "") {
 
 function wireTabs() {
   $("tabLive")?.addEventListener("click", () => setSport("live"));
+  const majorFilter = $("liveMajorOnly");
+  majorFilter?.addEventListener("change", () => {
+    state.liveMajorOnly = majorFilter.checked;
+    loadGames();
+  });
   for (const [sport, id] of Object.entries(SPORT_TABS)) {
     $(id)?.addEventListener("click", () => setSport(sport));
   }
@@ -891,7 +900,7 @@ function renderCards(games) {
   const date = $("datePicker")?.value || todayIsoLocal();
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
-  const isNba = state.sport === "nba";
+  const showsLiveScoreboard = state.sport === "nba" || state.sport === "nhl";
   board.innerHTML = "";
 
   if (!games.length) {
@@ -932,7 +941,7 @@ function renderCards(games) {
       mainText = fmtPred(g);
     }
 
-    if (isNba && stateCls !== "upcoming") statusText = g.status_detail || statusText;
+    if (showsLiveScoreboard && stateCls !== "upcoming") statusText = g.status_detail || statusText;
     card.classList.add(stateCls);
 
     if (isFootball && !futureMode && stateCls === "live") {
@@ -1077,7 +1086,7 @@ function renderCards(games) {
     network.textContent = g.network || "";
     footer.appendChild(network);
 
-    const showScoreboard = stateCls === "final" || (isNba && stateCls === "live");
+    const showScoreboard = stateCls === "final" || (showsLiveScoreboard && stateCls === "live");
     if (!showScoreboard) {
       card.appendChild(matchup);
     }
@@ -1086,7 +1095,7 @@ function renderCards(games) {
     if (showScoreboard) {
       main.replaceChildren(buildMatchupScoreboard(g));
     }
-    if (stateCls !== "upcoming" || (!isFootball && !isNba)) {
+    if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
       card.appendChild(main);
     }
 
@@ -2069,6 +2078,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
 
   if (sport === "live") {
     const query = new URLSearchParams({ date: today });
+    if (state.liveMajorOnly) query.set("major_only", "true");
     for (const selected of state.visibleSports) query.append("sport", selected);
     url = "/api/live?" + query.toString();
     timeout = 20000;

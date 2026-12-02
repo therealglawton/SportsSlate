@@ -31,6 +31,7 @@
         <button id="tabCfb" class="tab" type="button" role="tab" aria-selected="false">CFB</button>
         <button id="tabCbb" class="tab" type="button" role="tab" aria-selected="false">CBB</button>
         <button id="tabNba" class="tab" type="button" role="tab" aria-selected="false">NBA</button>
+        <button id="tabNhl" class="tab" type="button" role="tab" aria-selected="false">NHL</button>
         <button id="tabPga" class="tab" type="button" role="tab" aria-selected="false">PGA</button>
       </div>
       <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog">Choose sports</button>
@@ -45,6 +46,7 @@
           <label><input type="checkbox" name="sport" value="cfb"> College football</label>
           <label><input type="checkbox" name="sport" value="cbb"> College basketball</label>
           <label><input type="checkbox" name="sport" value="nba"> NBA</label>
+          <label><input type="checkbox" name="sport" value="nhl"> NHL</label>
           <label><input type="checkbox" name="sport" value="pga"> PGA Tour</label>
         </div>
         <p id="sportPickerError" class="sport-picker-error" role="status" hidden>Choose at least one sport.</p>
@@ -108,7 +110,13 @@
     <div id="countLine" class="muted" style="margin-top:10px;"></div>
     <p id="scoreStatus" class="score-status" role="status" hidden></p>
     <div id="error" class="error"></div>
-    <h2 id="liveSlateHeading" class="live-slate-heading" hidden></h2>
+    <div class="live-slate-toolbar">
+      <h2 id="liveSlateHeading" class="live-slate-heading" hidden></h2>
+      <label id="liveMajorFilter" class="live-slate-filter" hidden>
+        <span>Major conferences only</span>
+        <input id="liveMajorOnly" type="checkbox" role="switch" autocomplete="off">
+      </label>
+    </div>
 
     <!-- PGA Leaderboard Section (hidden by default) -->
     <div id="pgaSection" style="display:none;">

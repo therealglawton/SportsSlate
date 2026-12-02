@@ -261,6 +261,9 @@ html.nfl #clearFilters,
 html.nba #thrillGroup,
 html.nba #confGroup,
 html.nba #clearFilters,
+html.nhl #thrillGroup,
+html.nhl #confGroup,
+html.nhl #clearFilters,
 html.cfb #thrillGroup {
   display: none !important;
 }
@@ -871,9 +874,66 @@ html.future td.thrill {
   }
 }
 
+.live-slate-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+
 .live-slate-heading {
-  margin: 18px 0 0;
+  margin: 0;
   font-size: 20px;
+}
+
+.live-slate-filter:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-slate-filter input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid #9ca3af;
+  border-radius: 999px;
+  background: #e5e7eb;
+  cursor: inherit;
+}
+
+.live-slate-filter input::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px #11182740;
+}
+
+.live-slate-filter input:checked {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.live-slate-filter input:checked::before {
+  transform: translateX(16px);
+}
+
+.live-slate-filter input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
 }
 
 .live-now-card {

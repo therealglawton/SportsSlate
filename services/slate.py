@@ -1,20 +1,31 @@
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
+import requests
 from fastapi import HTTPException
 
 from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
+from services.game_details import get_game_summary
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
 from services.pga_espn import get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
 
-Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "pga"]
-SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "pga")
+Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga"]
+SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga")
 UPCOMING_LIMIT = 6
 LOOKAHEAD_DAYS = 7
+LATE_PERIOD = {"nfl": 3, "cfb": 3, "cbb": 2, "nba": 3, "nhl": 3, "mlb": 6}
+REGULATION_PERIODS = {"nfl": 4, "cfb": 4, "cbb": 2, "nba": 4, "nhl": 3}
+CLOSE_MARGIN = {"nfl": 8, "cfb": 8, "cbb": 3, "nba": 3, "nhl": 1}
+# ESPN uses different conference IDs for basketball and football.
+MAJOR_CONFERENCES = {
+    "cbb": {"2", "4", "7", "8", "23"},  # ACC, Big East, Big Ten, Big 12, SEC
+    "cfb": {"1", "4", "5", "8"},  # ACC, Big 12, Big Ten, SEC
+}
+NOTRE_DAME_TEAM_ID = "87"
 logger = logging.getLogger(__name__)
 pool = ThreadPoolExecutor(max_workers=10, thread_name_prefix="live-slate")
 
@@ -71,6 +82,12 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "start": game["start_utc"],
                 "away_score": game["away_score"],
                 "home_score": game["home_score"],
+                "period": game["period"],
+                "clock": game["clock"],
+                "away_team_id": game["away_team_id"],
+                "home_team_id": game["home_team_id"],
+                "away_conference_id": game["away_conf"]["id"],
+                "home_conference_id": game["home_conf"]["id"],
                 "network": game["network"],
             })
             if "pregame_odds" in game:
@@ -108,14 +125,82 @@ def _load(sports: list[Sport], date_key: str, selected_date: date) -> tuple[list
     return cards, stale, unavailable
 
 
-def get_live_slate(sports: list[Sport], selected_date: date, *, now: datetime | None = None) -> dict:
+def _live_probability(card: dict) -> dict | None:
+    sport = card["sport"]
+    event_id = str(card["id"])
+    try:
+        if sport == "mlb":
+            return (get_mlb_game_summary(event_id, ttl=4) or {}).get("win_probability")
+        side_by_id = {card[f"{side}_team_id"]: side for side in ("away", "home") if card[f"{side}_team_id"]}
+        summary = get_game_summary(sport, event_id, "in", side_by_id)
+        return None if summary.stale else summary.data.get("win_probability")
+    except (requests.RequestException, TypeError, ValueError, AttributeError) as exc:
+        logger.debug("Live probability unavailable for %s %s (%s)", sport, event_id, type(exc).__name__)
+        return None
+
+
+def _sort_live(cards: list[dict]) -> list[dict]:
+    def score_margin(card: dict) -> float:
+        away, home = card.get("away_score"), card.get("home_score")
+        return abs(home - away) if home is not None and away is not None else float("inf")
+
+    def phase(card: dict) -> int:
+        sport = card["sport"]
+        threshold = LATE_PERIOD.get(sport)
+        if threshold is None:
+            return 4
+        period = card.get("period")
+        if not isinstance(period, int):
+            return 3
+        final_period = REGULATION_PERIODS.get(sport)
+        if final_period is not None:
+            if period > final_period:
+                return 0
+            clock = card.get("clock")
+            if period == final_period and isinstance(clock, (int, float)) and 0 < clock < 120:
+                if score_margin(card) <= CLOSE_MARGIN[sport]:
+                    return 1
+        return 2 if period >= threshold else 3
+
+    futures = {}
+    for group in range(4):
+        candidates = [card for card in cards if phase(card) == group]
+        if len(candidates) > 1:
+            for card in candidates:
+                futures[pool.submit(_live_probability, card)] = (card["sport"], card["id"])
+    done, pending = wait(futures, timeout=2.5)
+    probabilities = {futures[future]: future.result() for future in done}
+    for future in pending:
+        future.cancel()
+
+    def sort_key(card: dict) -> tuple:
+        probability = probabilities.get((card["sport"], card["id"]))
+        distance = abs(probability["home"] - probability["away"]) if probability else score_margin(card)
+        start = _start_time(card.get("start")) or datetime.max.replace(tzinfo=timezone.utc)
+        return phase(card), probability is None, distance, start, card["sport"], str(card["id"])
+
+    return sorted(cards, key=sort_key)
+
+
+def get_live_slate(
+    sports: list[Sport], selected_date: date, *, now: datetime | None = None, major_only: bool = False,
+) -> dict:
+    def eligible(card: dict) -> bool:
+        sport = card["sport"]
+        conferences = MAJOR_CONFERENCES.get(sport)
+        return not major_only or conferences is None or all(
+            card.get(f"{side}_conference_id") in conferences
+            or (sport == "cfb" and card.get(f"{side}_team_id") == NOTRE_DAME_TEAM_ID)
+            for side in ("away", "home")
+        )
+
     now = now or datetime.now(timezone.utc)
     sports = list(dict.fromkeys(sports))
     today_cards, stale, unavailable = _load(sports, selected_date.strftime("%Y%m%d"), selected_date)
     if len(unavailable) == len(sports):
         raise HTTPException(status_code=502, detail="Scores are temporarily unavailable.")
 
-    live = [card for card in today_cards if card["state"] == "in"]
+    live = _sort_live([card for card in today_cards if card["state"] == "in" and eligible(card)])
     upcoming = []
     if not live:
         lookahead = min(LOOKAHEAD_DAYS, (date.max - selected_date).days)
@@ -126,6 +211,7 @@ def get_live_slate(sports: list[Sport], selected_date: date, *, now: datetime | 
                 card for card in cards
                 if card["state"] == "pre" and (start := _start_time(card["start"])) is not None
                 and start >= now and selected_date <= start.astimezone(TZ).date() <= end_date
+                and eligible(card)
             ]
 
         upcoming = scheduled(today_cards)

@@ -141,8 +141,8 @@ def games(
 
 
 @app.get("/api/live")
-def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(default=None)):
-    return get_live_slate(sport or list(SPORTS), date or datetime.now(TZ).date())
+def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(default=None), major_only: bool = False):
+    return get_live_slate(sport or list(SPORTS), date or datetime.now(TZ).date(), major_only=major_only)
 
 
 @app.get("/api/game-details/{sport}/{event_id}")

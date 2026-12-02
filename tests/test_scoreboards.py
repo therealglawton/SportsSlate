@@ -451,6 +451,56 @@ class LiveSlateTests(unittest.TestCase):
     selected_date = date(2025, 11, 15)
     now = datetime(2025, 11, 15, 17, tzinfo=timezone.utc)
 
+    def test_major_conferences_filter_applies_only_to_college_matchups(self):
+        def matchup(event_id, conferences, state="in"):
+            event = game(event_id, state)
+            for team, conference in zip(event["competitions"][0]["competitors"], conferences):
+                team["team"]["conferenceId"] = conference
+            return event
+
+        events = {
+            "cbb": [matchup("1", ("4", "23")), matchup("2", ("2", "3"))],
+            "cfb": [matchup("3", ("1", "8")), matchup("4", ("4", "18"))],
+            "nhl": [matchup("5", ("", ""))],
+        }
+        for event_id, opponent_conference in (("6", "1"), ("7", "18")):
+            event = matchup(event_id, ("18", opponent_conference))
+            event["competitions"][0]["competitors"][0]["team"]["id"] = "87"
+            events["cfb"].append(event)
+        with (
+            patch.object(slate, "_scoreboard", side_effect=lambda sport, _: Snapshot({"events": events[sport]}, 123)),
+            patch.object(slate, "_live_probability", return_value=None),
+        ):
+            filtered = slate.get_live_slate(list(events), self.selected_date, now=self.now, major_only=True)
+            unfiltered = slate.get_live_slate(list(events), self.selected_date, now=self.now)
+        self.assertEqual({card["id"] for card in filtered["live"]}, {"1", "3", "5", "6"})
+        self.assertEqual(len(unfiltered["live"]), 7)
+
+    def test_live_sort_prioritizes_late_games_then_probability_and_score_margin(self):
+        def live_event(event_id, period, scores):
+            event = game(event_id, "in")
+            competition = event["competitions"][0]
+            competition["status"]["period"] = period
+            for team, score in zip(competition["competitors"], scores):
+                team["score"] = str(score)
+            return event
+
+        events = {
+            "nba": [live_event("101", 2, (50, 50)), live_event("102", 3, (70, 61)),
+                    live_event("103", 4, (90, 88))],
+            "nhl": [live_event("201", 3, (4, 1)), live_event("202", 3, (2, 2))],
+        }
+        probabilities = {
+            "102": {"home": 75, "away": 25},
+            "103": {"home": 49, "away": 51},
+        }
+        with (
+            patch.object(slate, "_scoreboard", side_effect=lambda sport, _: Snapshot({"events": events[sport]}, 123)),
+            patch.object(slate, "_live_probability", side_effect=lambda card: probabilities.get(card["id"])),
+        ):
+            data = slate.get_live_slate(["nhl", "nba"], self.selected_date, now=self.now)
+        self.assertEqual([card["id"] for card in data["live"]], ["103", "102", "202", "201", "101"])
+
     def test_live_view_only_requests_selected_sports(self):
         result = Snapshot({"events": [game("live", "in")]}, 123)
         with patch.object(slate, "_scoreboard", return_value=result) as provider:
@@ -458,6 +508,26 @@ class LiveSlateTests(unittest.TestCase):
         provider.assert_called_once_with("nfl", "20251115")
         self.assertEqual(data["live"][0]["sport"], "nfl")
         self.assertEqual(data["upcoming"], [])
+
+    def test_live_sort_prioritizes_overtime_and_close_games_in_final_two_minutes(self):
+        def card(event_id, sport, period, clock, margin):
+            return {
+                "id": event_id, "sport": sport, "period": period, "clock": clock,
+                "home_score": margin, "away_score": 0,
+            }
+
+        cards = [
+            card("blowout", "nba", 4, 30, 20),
+            card("early-clock", "nba", 3, 10, 0),
+            card("two-minutes", "nba", 4, 120, 0),
+            card("close", "nhl", 3, 119, 1),
+            card("overtime", "nba", 5, 180, 0),
+        ]
+        with patch.object(slate, "_live_probability", return_value=None):
+            ranked = slate._sort_live(cards)
+        self.assertEqual([entry["id"] for entry in ranked], [
+            "overtime", "close", "early-clock", "two-minutes", "blowout",
+        ])
 
     def test_cards_provide_full_names_with_a_short_name_fallback(self):
         event = game("live", "in")

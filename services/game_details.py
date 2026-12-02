@@ -11,7 +11,7 @@ from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot,
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import snapshots
 
-GameSport = Literal["nfl", "cfb", "cbb", "nba", "mlb"]
+GameSport = Literal["nfl", "cfb", "cbb", "nba", "nhl", "mlb"]
 logger = logging.getLogger(__name__)
 RECENT_PLAY_LIMIT = 6
 
@@ -33,7 +33,7 @@ def _period_scores(competition: dict) -> list[dict]:
 
 
 def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
-    if sport in ("cbb", "nba"):
+    if sport in ("cbb", "nba", "nhl"):
         plays = payload.get("plays") or []
     else:
         drives = payload.get("drives") or {}
@@ -45,7 +45,7 @@ def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
     for play in reversed(plays):
         text = str(play.get("text") or play.get("shortText") or "").strip()
         lower = text.lower()
-        if not text or lower.startswith(("start of", "end of")) or lower in ("start game", "end game", "halftime"):
+        if not text or lower.startswith(("start of", "end of")) or lower in ("start game", "end game", "game start", "game end", "halftime"):
             continue
         period = (play.get("period") or {}).get("number")
         clock = (play.get("clock") or {}).get("displayValue") or ""
@@ -79,9 +79,18 @@ def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> di
     state = _summary_status(payload).get("state")
     return {
         "plays": _recent_plays(payload, sport),
-        "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id)},
+        "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id, sport)},
         "win_probability": latest_win_probability(payload) if state in ("in", None) else None,
     }
+
+
+def get_game_summary(sport: GameSport, event_id: str, state: str, side_by_id: dict):
+    return snapshots.get(
+        ("game-summary", sport, event_id, state),
+        lambda: _fetch_game_summary(sport, event_id, side_by_id),
+        ttl=5 if state == "in" else 1800,
+        max_stale=7200,
+    )
 
 
 TEAM_STAT_LABELS = {
@@ -97,6 +106,14 @@ PLAYER_GROUP_LABELS = {
     "defensive": "Defense", "interceptions": "Interceptions", "kickReturns": "Kick returns",
     "puntReturns": "Punt returns", "kicking": "Kicking", "punting": "Punting",
 }
+NHL_PLAYER_GROUP_LABELS = {
+    "forwards": "Forwards",
+    "defenses": "Defensemen",
+    "skaters": "Skaters",
+    "goalies": "Goalies",
+}
+NHL_SKATER_COLUMNS = ("G", "A", "S", "+/-", "TOI")
+NHL_GOALIE_COLUMNS = ("SV", "SA", "GA", "SV%", "TOI")
 
 
 def _team_stats(boxscore: dict, side_by_id: dict) -> list[dict]:
@@ -118,20 +135,35 @@ def _team_stats(boxscore: dict, side_by_id: dict) -> list[dict]:
     return list(stats.values())
 
 
-def _player_stats(boxscore: dict, side_by_id: dict) -> dict:
+def _player_stats(boxscore: dict, side_by_id: dict, sport: GameSport | None = None) -> dict:
     players = {"away": [], "home": []}
     for team in boxscore.get("players") or []:
         side = side_by_id.get(str((team.get("team") or {}).get("id")))
         if not side:
             continue
-        for group in team.get("statistics") or []:
+        groups = team.get("statistics") or []
+        if sport == "nhl":
+            # Process position-specific rows before the aggregate skater group.
+            groups = sorted(groups, key=lambda group: group.get("name") == "skaters")
+        seen_skaters = set()
+        for group in groups:
+            group_name = group.get("name")
+            nhl_title = NHL_PLAYER_GROUP_LABELS.get(group_name) if sport == "nhl" else None
+            is_nhl_skater = nhl_title in ("Forwards", "Defensemen", "Skaters")
+            title = PLAYER_GROUP_LABELS.get(group_name) or group.get("text") or "Box score"
+            title = nhl_title or title
             labels = group.get("labels") or []
             if not labels:
                 continue
+            order = list(range(len(labels)))
+            primary = NHL_SKATER_COLUMNS if is_nhl_skater else NHL_GOALIE_COLUMNS if nhl_title == "Goalies" else ()
+            if primary:
+                first = [labels.index(label) for label in primary if label in labels]
+                order = first + [index for index in order if index not in first]
             descriptions = group.get("descriptions") or []
             columns = [
-                {"label": label, "description": descriptions[index] if index < len(descriptions) else label}
-                for index, label in enumerate(labels)
+                {"label": labels[index], "description": descriptions[index] if index < len(descriptions) else labels[index]}
+                for index in order
             ]
             rows = []
             for entry in group.get("athletes") or []:
@@ -139,13 +171,20 @@ def _player_stats(boxscore: dict, side_by_id: dict) -> dict:
                 name = athlete.get("displayName") or athlete.get("shortName")
                 values = entry.get("stats") or []
                 if name and values and not entry.get("didNotPlay"):
+                    if is_nhl_skater:
+                        player_id = athlete.get("id") or name
+                        if player_id in seen_skaters:
+                            continue
+                        seen_skaters.add(player_id)
                     rows.append({
                         "name": name,
-                        "values": [str(value) if value is not None and value != "" else None for value in values[:len(columns)]],
+                        "values": [
+                            str(values[index]) if index < len(values) and values[index] not in (None, "") else None
+                            for index in order
+                        ],
                     })
             if rows:
-                name = PLAYER_GROUP_LABELS.get(group.get("name")) or group.get("text") or "Box score"
-                players[side].append({"name": name, "columns": columns, "rows": rows})
+                players[side].append({"name": title, "columns": columns, "rows": rows})
     return players
 
 
@@ -216,12 +255,7 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     elif sport != "mlb" and state in ("in", "post"):
         side_by_id = {game[f"{side}_team_id"]: side for side in ("away", "home") if game[f"{side}_team_id"]}
         try:
-            summary = snapshots.get(
-                ("game-summary", sport, event_id, state),
-                lambda: _fetch_game_summary(sport, event_id, side_by_id),
-                ttl=5 if state == "in" else 1800,
-                max_stale=7200,
-            )
+            summary = get_game_summary(sport, event_id, state, side_by_id)
             response.update(summary.data, summary_stale=summary.stale)
             if state != "in":
                 response["win_probability"] = None

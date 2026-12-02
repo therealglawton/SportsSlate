@@ -10,6 +10,7 @@ from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_sco
 ESPN_SCOREBOARD_URLS = {
     "cbb": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard",
     "nba": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+    "nhl": "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard",
     "cfb": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard",
     "nfl": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
 }
@@ -279,8 +280,8 @@ def espn_game_url(event_id: str | None, sport: str = "cbb") -> str:
         return f"https://www.espn.com/college-football/game?gameId={event_id}"
     if sport == "nfl":
         return f"https://www.espn.com/nfl/game?gameId={event_id}"
-    if sport == "nba":
-        return f"https://www.espn.com/nba/game?gameId={event_id}"
+    if sport in ("nba", "nhl"):
+        return f"https://www.espn.com/{sport}/game?gameId={event_id}"
     return f"https://www.espn.com/mens-college-basketball/game?gameId={event_id}"
 
 def urls_by_event_id(date_espn: str, sport: str = "cbb") -> dict[str, str]:
