@@ -268,6 +268,13 @@ html.cfb #thrillGroup {
   display: none !important;
 }
 
+.date-navigation {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Mobile CBB: keep selects, hide label text + clear button */
 @media (max-width: 768px) {
   #controlsInline {
@@ -1741,8 +1748,55 @@ html.future .future-cbb-card .meta-row .network {
     font-size: 13px;
   }
 
-  .sports-nav { margin: 6px 0 10px; }
-  .tab { padding: 8px 12px; border-radius: 12px; }
+  .sports-nav {
+    justify-content: space-between;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
+    margin: 6px 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--row);
+  }
+
+  .tabs {
+    min-width: 0;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 4px;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar { display: none; }
+
+  .tab {
+    flex: none;
+    padding: 8px 10px;
+    border-color: transparent;
+    border-radius: 8px;
+    background: transparent;
+    white-space: nowrap;
+  }
+
+  .tab.active {
+    background: var(--text);
+    border-color: var(--text);
+    color: #fff;
+    box-shadow: none;
+  }
+
+  .sports-nav .sport-picker-trigger {
+    flex: none;
+    padding: 8px 12px;
+    border: 0;
+    border-inline-start: 1px solid var(--border);
+    border-radius: 0 11px 11px 0;
+    background: #fff;
+    box-shadow: none;
+    font-weight: 600;
+  }
 
   input[type="text"] {
     width: 100%;
@@ -1795,6 +1849,59 @@ html.future .future-cbb-card .meta-row .network {
     font-size: 13px;
     padding: 4px 8px;
     border-radius: 10px;
+  }
+
+  #controlsInline {
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
+  }
+
+  #confGroup {
+    min-width: 0;
+    max-width: 154px;
+  }
+
+  #confFilter {
+    width: 100%;
+    text-overflow: ellipsis;
+  }
+
+  .date-navigation {
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .date-navigation #prevDayBtn,
+  .date-navigation #nextDayBtn {
+    width: 28px;
+    min-width: 28px;
+    padding: 0 !important;
+    border: 0;
+    border-radius: 0 !important;
+    box-shadow: none;
+  }
+
+  .date-navigation #datePicker {
+    box-sizing: border-box;
+    width: 104px;
+    min-width: 0;
+    padding: 0 4px !important;
+    border: 0;
+    border-radius: 0 !important;
+    text-align: center;
+  }
+
+  #datePicker::-webkit-date-and-time-value {
+    min-width: 0;
+    text-align: center;
+  }
+
+  .date-navigation :focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
   }
 
   #clearFilters.secondary {

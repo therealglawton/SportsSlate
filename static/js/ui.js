@@ -114,6 +114,9 @@ function renderSportTabs() {
     tab.hidden = sport !== "live" && !state.visibleSports.includes(sport);
     tab.classList.toggle("active", active);
     tab.setAttribute("aria-selected", String(active));
+    if (active && window.matchMedia?.("(max-width: 640px)").matches) {
+      tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
   }
 }
 

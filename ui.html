@@ -34,7 +34,7 @@
         <button id="tabNhl" class="tab" type="button" role="tab" aria-selected="false">NHL</button>
         <button id="tabPga" class="tab" type="button" role="tab" aria-selected="false">PGA</button>
       </div>
-      <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog">Choose sports</button>
+      <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog" aria-label="Choose sports">Sports</button>
     </div>
 
     <dialog id="sportPicker" class="sport-picker" aria-labelledby="sportPickerTitle">
@@ -64,7 +64,7 @@
         <!-- CBB-only controls (wrapped so MLB mode can hide labels AND selects) -->
         <span id="thrillGroup" style="display:inline-flex; gap:10px; align-items:center;">
           <span class="muted" style="font-size:12px;">Thrill</span>
-          <select id="minThrill" style="height:32px; padding:6px 10px; border-radius:10px;">
+          <select id="minThrill" aria-label="Minimum thrill score" style="height:32px; padding:6px 10px; border-radius:10px;">
             <option value="0">Any</option>
             <option value="40">40+</option>
             <option value="60">60+</option>
@@ -74,7 +74,7 @@
 
         <span id="confGroup" style="display:inline-flex; gap:10px; align-items:center;">
           <span class="muted" style="font-size:12px;">Filter</span>
-          <select id="confFilter" style="height:32px; padding:6px 10px; border-radius:10px;">
+          <select id="confFilter" aria-label="Conference filter" style="height:32px; padding:6px 10px; border-radius:10px;">
             <option value="">All games</option>
           </select>
         </span>
@@ -84,19 +84,20 @@
           Clear
         </button>
 
-        <!-- Date controls (inline with Clear) -->
-        <button id="prevDayBtn" class="secondary" type="button" aria-label="Previous day"
-                style="height:32px; padding:6px 10px; border-radius:10px;">
-          ◀
-        </button>
+        <div class="date-navigation" role="group" aria-label="Date navigation">
+          <button id="prevDayBtn" class="secondary" type="button" aria-label="Previous day"
+                  style="height:32px; padding:6px 10px; border-radius:10px;">
+            ◀
+          </button>
 
-        <input id="datePicker" type="date" aria-label="Scoreboard date"
-               style="height:32px; padding:6px 10px; border-radius:10px;" />
+          <input id="datePicker" type="date" aria-label="Scoreboard date"
+                 style="height:32px; padding:6px 10px; border-radius:10px;" />
 
-        <button id="nextDayBtn" class="secondary" type="button" aria-label="Next day"
-                style="height:32px; padding:6px 10px; border-radius:10px;">
-          ▶
-        </button>
+          <button id="nextDayBtn" class="secondary" type="button" aria-label="Next day"
+                  style="height:32px; padding:6px 10px; border-radius:10px;">
+            ▶
+          </button>
+        </div>
 
         <button id="todayBtn" class="secondary today-btn" type="button"
                 style="height:32px; padding:6px 10px; border-radius:10px;">
