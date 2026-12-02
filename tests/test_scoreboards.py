@@ -469,7 +469,7 @@ class LiveSlateTests(unittest.TestCase):
             events["cfb"].append(event)
         with (
             patch.object(slate, "_scoreboard", side_effect=lambda sport, _: Snapshot({"events": events[sport]}, 123)),
-            patch.object(slate, "_live_probability", return_value=None),
+            patch.object(slate, "_rank_probabilities", return_value={}),
         ):
             filtered = slate.get_live_slate(list(events), self.selected_date, now=self.now, major_only=True)
             unfiltered = slate.get_live_slate(list(events), self.selected_date, now=self.now)
@@ -496,7 +496,9 @@ class LiveSlateTests(unittest.TestCase):
         }
         with (
             patch.object(slate, "_scoreboard", side_effect=lambda sport, _: Snapshot({"events": events[sport]}, 123)),
-            patch.object(slate, "_live_probability", side_effect=lambda card: probabilities.get(card["id"])),
+            patch.object(slate, "_rank_probabilities", return_value={
+                ("nba", event_id): probability for event_id, probability in probabilities.items()
+            }),
         ):
             data = slate.get_live_slate(["nhl", "nba"], self.selected_date, now=self.now)
         self.assertEqual([card["id"] for card in data["live"]], ["103", "102", "202", "201", "101"])
@@ -508,6 +510,22 @@ class LiveSlateTests(unittest.TestCase):
         provider.assert_called_once_with("nfl", "20251115")
         self.assertEqual(data["live"][0]["sport"], "nfl")
         self.assertEqual(data["upcoming"], [])
+
+    def test_live_rank_uses_completed_probabilities_without_waiting_for_pending_work(self):
+        card = {"sport": "nba", "id": "123"}
+        key = ("nba", "123")
+        probability = {"home": 51, "away": 49}
+        with (
+            patch.object(slate, "probability_cache", {}),
+            patch.object(slate, "probability_pending", set()),
+            patch.object(slate.probability_pool, "submit") as submit,
+            patch.object(slate, "_live_probability", return_value=probability),
+        ):
+            self.assertEqual(slate._rank_probabilities([card]), {})
+            self.assertEqual(slate._rank_probabilities([card]), {})
+            submit.assert_called_once_with(slate._refresh_probability, key, card)
+            slate._refresh_probability(key, card)
+            self.assertEqual(slate._rank_probabilities([card]), {key: probability})
 
     def test_live_sort_prioritizes_overtime_and_close_games_in_final_two_minutes(self):
         def card(event_id, sport, period, clock, margin):
@@ -523,7 +541,7 @@ class LiveSlateTests(unittest.TestCase):
             card("close", "nhl", 3, 119, 1),
             card("overtime", "nba", 5, 180, 0),
         ]
-        with patch.object(slate, "_live_probability", return_value=None):
+        with patch.object(slate, "_rank_probabilities", return_value={}):
             ranked = slate._sort_live(cards)
         self.assertEqual([entry["id"] for entry in ranked], [
             "overtime", "close", "early-clock", "two-minutes", "blowout",

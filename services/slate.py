@@ -1,6 +1,8 @@
 import logging
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from threading import Lock
+from time import monotonic
 from typing import Literal
 
 import requests
@@ -28,6 +30,13 @@ MAJOR_CONFERENCES = {
 NOTRE_DAME_TEAM_ID = "87"
 logger = logging.getLogger(__name__)
 pool = ThreadPoolExecutor(max_workers=10, thread_name_prefix="live-slate")
+probability_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="live-probability")
+probability_lock = Lock()
+probability_cache = {}
+probability_pending = set()
+PROBABILITY_REFRESH_SECONDS = 6
+PROBABILITY_MAX_AGE_SECONDS = 18
+PROBABILITY_MAX_PENDING = 24
 
 
 def _scoreboard(sport: Sport, date_key: str) -> Snapshot:
@@ -139,6 +148,45 @@ def _live_probability(card: dict) -> dict | None:
         return None
 
 
+def _refresh_probability(key: tuple, card: dict) -> None:
+    probability = None
+    try:
+        probability = _live_probability(card)
+    finally:
+        with probability_lock:
+            probability_cache[key] = (monotonic(), probability)
+            probability_pending.remove(key)
+
+
+def _rank_probabilities(cards: list[dict]) -> dict:
+    now = monotonic()
+    probabilities = {}
+    with probability_lock:
+        for key, (updated, _) in list(probability_cache.items()):
+            if now - updated >= PROBABILITY_MAX_AGE_SECONDS:
+                del probability_cache[key]
+
+        refresh = {}
+        for card in cards:
+            key = (card["sport"], card["id"])
+            cached = probability_cache.get(key)
+            if cached is not None:
+                updated, probability = cached
+                if probability is not None:
+                    probabilities[key] = probability
+                if now - updated < PROBABILITY_REFRESH_SECONDS:
+                    continue
+            if key not in probability_pending:
+                refresh[key] = (cached is not None, card)
+
+        # Give games without a cached result a turn before refreshing known games.
+        ordered = sorted(refresh, key=lambda key: refresh[key][0])
+        for key in ordered[:PROBABILITY_MAX_PENDING - len(probability_pending)]:
+            probability_pending.add(key)
+            probability_pool.submit(_refresh_probability, key, refresh[key][1])
+    return probabilities
+
+
 def _sort_live(cards: list[dict]) -> list[dict]:
     def score_margin(card: dict) -> float:
         away, home = card.get("away_score"), card.get("home_score")
@@ -162,16 +210,12 @@ def _sort_live(cards: list[dict]) -> list[dict]:
                     return 1
         return 2 if period >= threshold else 3
 
-    futures = {}
+    probability_candidates = []
     for group in range(4):
         candidates = [card for card in cards if phase(card) == group]
         if len(candidates) > 1:
-            for card in candidates:
-                futures[pool.submit(_live_probability, card)] = (card["sport"], card["id"])
-    done, pending = wait(futures, timeout=2.5)
-    probabilities = {futures[future]: future.result() for future in done}
-    for future in pending:
-        future.cancel()
+            probability_candidates.extend(candidates)
+    probabilities = _rank_probabilities(probability_candidates)
 
     def sort_key(card: dict) -> tuple:
         probability = probabilities.get((card["sport"], card["id"]))
