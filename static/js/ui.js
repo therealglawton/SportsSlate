@@ -17,6 +17,7 @@ const mlbLogoTemplateCache = new Map();
 const STORAGE_KEY_SPORT = "sportsSlate_sport";
 const STORAGE_KEY_DATE = "sportsSlate_date";
 const STORAGE_KEY_VISIBLE_SPORTS = "sportsSlate_visibleSports";
+const STORAGE_KEY_LIVE_MAJOR_ONLY = "sportsSlate_liveMajorOnly";
 const SPORT_TABS = {
   mlb: "tabMlb",
   nfl: "tabNfl",
@@ -180,8 +181,21 @@ function setSport(sport, date = "") {
 function wireTabs() {
   $("tabLive")?.addEventListener("click", () => setSport("live"));
   const majorFilter = $("liveMajorOnly");
+  if (majorFilter) {
+    try {
+      state.liveMajorOnly = localStorage.getItem(STORAGE_KEY_LIVE_MAJOR_ONLY) === "true";
+    } catch {
+      // The filter still works if storage is unavailable.
+    }
+    majorFilter.checked = state.liveMajorOnly;
+  }
   majorFilter?.addEventListener("change", () => {
     state.liveMajorOnly = majorFilter.checked;
+    try {
+      localStorage.setItem(STORAGE_KEY_LIVE_MAJOR_ONLY, String(state.liveMajorOnly));
+    } catch {
+      // The filter still works if storage is unavailable.
+    }
     loadGames();
   });
   for (const [sport, id] of Object.entries(SPORT_TABS)) {
