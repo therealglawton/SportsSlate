@@ -497,6 +497,32 @@ class LiveSlateTests(unittest.TestCase):
     selected_date = date(2025, 11, 15)
     now = datetime(2025, 11, 15, 17, tzinfo=timezone.utc)
 
+    def test_pga_live_cards_show_three_scored_golfers_with_ties(self):
+        tournament = {
+            "id": "74",
+            "name": "A golf tournament",
+            "competitions": [{
+                "status": {"type": {"state": "in", "detail": "Round 1 - In Progress"}},
+                "competitors": [
+                    {"athlete": {"displayName": name}, "score": score, "linescores": [
+                        {"period": 1, "linescores": [{"period": 1, "value": 4}] if started else []},
+                    ]}
+                    for name, score, started in (
+                        ("Drew", "+1", True), ("Charlie", "+1", True), ("Blair", "E", True),
+                        ("Alex", "-2", True), ("Waiting", "E", False), ("Unscored", None, True),
+                    )
+                ],
+            }],
+        }
+        with patch.object(slate, "_scoreboard", return_value=Snapshot({"events": [tournament]}, 123)):
+            data = slate.get_live_slate(["pga"], self.selected_date, now=self.now)
+        card, = data["live"]
+        self.assertEqual(card["pga_leaders"], [
+            {"position": 1, "tied": False, "name": "Alex", "score": "-2", "holes_completed": 1},
+            {"position": 2, "tied": False, "name": "Blair", "score": "E", "holes_completed": 1},
+            {"position": 3, "tied": True, "name": "Charlie", "score": "+1", "holes_completed": 1},
+        ])
+
     def test_major_conferences_filter_applies_only_to_college_matchups(self):
         def matchup(event_id, conferences, state="in"):
             event = game(event_id, state)

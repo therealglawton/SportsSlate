@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
 from services.game_details import get_game_summary
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
-from services.pga_espn import get_pga_scoreboard_snapshot
+from services.pga_espn import get_pga_live_leaders, get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
 
@@ -63,7 +63,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
     if sport == "pga":
         for event in events:
             comp = (event.get("competitions") or [{}])[0]
-            status = (comp.get("status") or event.get("status") or {}).get("type") or {}
+            competition_status = comp.get("status") or event.get("status") or {}
+            status = competition_status.get("type") or {}
             cards.append({
                 "id": event.get("id"),
                 "sport": sport,
@@ -72,6 +73,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "detail": status.get("shortDetail") or status.get("detail"),
                 "start": comp.get("date") or event.get("date"),
             })
+            if status.get("state") == "in":
+                cards[-1]["pga_leaders"] = get_pga_live_leaders(comp, competition_status)
     else:
         for game in parse_games(raw):
             if not game["away"] or not game["home"]:

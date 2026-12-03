@@ -1982,6 +1982,26 @@ async function fetchScoreData(url, timeoutMs = 15000) {
   }
 }
 
+function buildLivePgaLeaders(leaders) {
+  const list = document.createElement("span");
+  list.className = "live-now-pga-leaders";
+  for (const leader of leaders) {
+    const row = document.createElement("span");
+    const position = document.createElement("span");
+    position.textContent = (leader.tied ? "T" : "") + leader.position;
+    if (leader.tied) position.setAttribute("aria-label", "Tied for position " + leader.position);
+    const name = document.createElement("span");
+    name.textContent = leader.name;
+    const hole = document.createElement("span");
+    if (leader.holes_completed > 0) hole.textContent = "Thru " + leader.holes_completed;
+    const score = document.createElement("strong");
+    score.textContent = leader.score;
+    row.append(position, name, hole, score);
+    list.appendChild(row);
+  }
+  return list;
+}
+
 function renderLiveSlate(data) {
   const board = $("cardBoard");
   if (!board) return;
@@ -2037,6 +2057,7 @@ function renderLiveSlate(data) {
       ? rankedTeamName(game, "away") + " @ " + rankedTeamName(game, "home")
       : game.title;
     card.append(header, title);
+    if (game.pga_leaders?.length) card.appendChild(buildLivePgaLeaders(game.pga_leaders));
     if (live.length && game.away_score != null && game.home_score != null) {
       const score = document.createElement("strong");
       score.className = "live-now-score";

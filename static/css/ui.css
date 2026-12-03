@@ -1034,6 +1034,25 @@ html.future td.thrill {
   font-variant-numeric: tabular-nums;
 }
 
+.live-now-pga-leaders {
+  display: grid;
+  gap: 4px;
+  color: #334155;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-now-pga-leaders > span {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr) auto minmax(3ch, auto);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.live-now-pga-leaders > span > span:nth-child(2) { overflow-wrap: anywhere; }
+.live-now-pga-leaders > span > span:nth-child(3) { color: var(--muted); }
+.live-now-pga-leaders strong { color: var(--text); text-align: right; }
+
 .live-now-network {
   color: var(--muted);
   font-size: 12px;

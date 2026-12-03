@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -211,6 +212,23 @@ def _active_round(status: dict, competitors: list[dict]) -> int:
         if isinstance(round_score, dict) and isinstance(round_score.get("period"), int) and round_score.get("linescores")
     )
     return max(completed_rounds, default=1)
+
+
+def get_pga_live_leaders(competition: dict, status: dict) -> list[dict]:
+    competitors = competition.get("competitors") or []
+    rows = _normalize_leaderboard_rows(competitors, _active_round(status, competitors))
+    ranked = [row for row in rows if row["position"] is not None and row["score"]["to_par"] is not None]
+    counts = Counter(row["position"] for row in ranked)
+    return [
+        {
+            "position": row["position"],
+            "tied": counts[row["position"]] > 1,
+            "name": row["player"]["name"],
+            "score": row["score"]["display"],
+            "holes_completed": row["holes_completed"],
+        }
+        for row in ranked[:3]
+    ]
 
 
 def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, timeout: int = 8) -> Dict[str, Any]:
