@@ -208,6 +208,32 @@ class PgaTests(unittest.TestCase):
 class GameDetailsTests(unittest.TestCase):
     day = date(2025, 11, 15)
 
+    def test_volleyball_board_and_overlay_share_live_set_scores(self):
+        event = game("123", "in")
+        competition = event["competitions"][0]
+        competition["status"].update(period=2)
+        competition["status"]["type"]["shortDetail"] = "2nd Set"
+        competition["notes"] = [{"type": "event", "headline": "Championship First Round"}]
+        competition["venue"] = {"fullName": "Home Arena"}
+        away, home = competition["competitors"]
+        away.update(score="1", linescores=[{"period": 1, "value": 25}, {"period": 2, "value": 0}])
+        home.update(score="0", linescores=[{"period": 1, "value": 23}, {"period": 2, "value": 2}])
+        snapshot = Snapshot({"events": [event]}, 123)
+        with (
+            patch.object(slate, "_scoreboard", return_value=snapshot),
+            patch.object(game_details, "get_scoreboard_snapshot", return_value=snapshot),
+            patch.object(game_details, "_fetch_espn_summary") as summary,
+        ):
+            card, = slate.get_live_slate(["wvb"], self.day)["live"]
+            details = game_details.get_game_details("wvb", "123", self.day)
+        self.assertEqual(card["period_scores"], [{"period": 1, "away": 25, "home": 23}, {"period": 2, "away": 0, "home": 2}])
+        self.assertEqual(details["game"]["period_scores"], card["period_scores"])
+        self.assertEqual(details["game"]["match_round"], "Championship First Round")
+        self.assertEqual(details["game"]["venue"], "Home Arena")
+        self.assertEqual((card["away_score"], card["home_score"]), (1, 0))
+        self.assertIsNone(details["box_score"])
+        summary.assert_not_called()
+
     def test_nba_shares_the_scoreboard_and_uses_basketball_game_details(self):
         event = game("123", "in")
         competition = event["competitions"][0]
@@ -547,6 +573,45 @@ class LiveSlateTests(unittest.TestCase):
             unfiltered = slate.get_live_slate(list(events), self.selected_date, now=self.now)
         self.assertEqual({card["id"] for card in filtered["live"]}, {"1", "2", "3", "4", "5", "6", "7"})
         self.assertEqual(len(unfiltered["live"]), 8)
+
+    def test_volleyball_major_filter_checks_either_school_and_keeps_ncaa_tournament(self):
+        def matchup(event_id, state, teams, notes=()):
+            event = game(event_id, state)
+            event["season"] = {"type": 2, "year": 2025}
+            competition = event["competitions"][0]
+            for competitor, team_id in zip(competition["competitors"], teams):
+                competitor["team"]["id"] = team_id
+            competition["notes"] = [{"type": "event", "headline": note} for note in notes]
+            return event
+
+        for state, section in (("in", "live"), ("pre", "upcoming")):
+            with self.subTest(section=section):
+                snapshot = Snapshot({"events": [
+                    matchup("major-away", state, ("11", "12")),
+                    matchup("major-home", state, ("13", "11")),
+                    matchup("small", state, ("12", "13")),
+                    matchup("conference-tournament", state, ("12", "13"), (
+                        "MEAC Women's Volleyball Championship - Quarterfinal",
+                    )),
+                    matchup("ncaa", state, ("12", "13"), (
+                        "Neutral Site", "NCAA Women's Volleyball Championship - First Round",
+                    )),
+                    matchup("ncaa-unassigned", state, ("", ""), ("NCAA Women's Volleyball Championship",)),
+                ]}, 123)
+                with (
+                    patch.object(slate, "_scoreboard", return_value=snapshot),
+                    patch.object(slate, "get_volleyball_conference_teams", side_effect=lambda season, group:
+                                 {"11"} if (season, group) == (2025, "52") else set()) as rosters,
+                ):
+                    unfiltered = slate.get_live_slate(["wvb"], self.selected_date, now=self.now)
+                    rosters.assert_not_called()
+                    filtered = slate.get_live_slate(["wvb"], self.selected_date, now=self.now, major_only=True)
+                self.assertEqual(len(unfiltered[section]), 6)
+                self.assertEqual({card["id"] for card in filtered[section]}, {
+                    "major-away", "major-home", "ncaa", "ncaa-unassigned",
+                })
+                rosters.assert_has_calls([call(2025, group) for group in ("49", "51", "52", "54", "71")], any_order=True)
+                self.assertEqual(rosters.call_count, 5)
 
     def test_live_sort_prioritizes_late_games_then_probability_and_score_margin(self):
         def live_event(event_id, period, scores):

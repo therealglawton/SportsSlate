@@ -8,15 +8,15 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
-from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
+from services.espn import espn_game_url, get_scoreboard_snapshot, get_volleyball_conference_teams, parse_games
 from services.game_details import get_game_summary
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
 from services.pga_espn import get_pga_live_leaders, get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
 
-Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga"]
-SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga")
+Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga", "wvb"]
+SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga", "wvb")
 UPCOMING_LIMIT = 6
 LOOKAHEAD_DAYS = 7
 LATE_PERIOD = {"nfl": 3, "cfb": 3, "cbb": 2, "nba": 3, "nhl": 3, "mlb": 6}
@@ -27,6 +27,7 @@ MAJOR_CONFERENCES = {
     "cbb": {"2", "4", "7", "8", "23"},  # ACC, Big East, Big Ten, Big 12, SEC
     "cfb": {"1", "4", "5", "8"},  # ACC, Big 12, Big Ten, SEC
 }
+VOLLEYBALL_MAJOR_GROUPS = ("49", "51", "52", "54", "71")  # ACC, Big 12, Big East, Big Ten, SEC
 NOTRE_DAME_TEAM_ID = "87"
 logger = logging.getLogger(__name__)
 pool = ThreadPoolExecutor(max_workers=10, thread_name_prefix="live-slate")
@@ -76,7 +77,7 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             if status.get("state") == "in":
                 cards[-1]["pga_leaders"] = get_pga_live_leaders(comp, competition_status)
     else:
-        for game in parse_games(raw):
+        for game in parse_games(raw, volleyball=sport == "wvb"):
             if not game["away"] or not game["home"]:
                 continue
             cards.append({
@@ -106,6 +107,11 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             })
             if "pregame_odds" in game:
                 cards[-1]["pregame_odds"] = game["pregame_odds"]
+            if sport == "wvb":
+                cards[-1].update(
+                    period_scores=game["period_scores"], match_round=game["match_round"], venue=game["venue"],
+                    ncaa_tournament=game["ncaa_tournament"], season_year=game["season_year"],
+                )
 
     excluded = {"STATUS_CANCELED", "STATUS_CANCELLED", "STATUS_POSTPONED"}
     excluded_ids = {
@@ -234,10 +240,27 @@ def _sort_live(cards: list[dict]) -> list[dict]:
 def get_live_slate(
     sports: list[Sport], selected_date: date, *, now: datetime | None = None, major_only: bool = False,
 ) -> dict:
+    volleyball_teams = {}
+
     def eligible(card: dict) -> bool:
+        if not major_only:
+            return True
         sport = card["sport"]
+        if sport == "wvb":
+            if card["ncaa_tournament"]:
+                return True
+            season = card["season_year"] or selected_date.year
+            if season not in volleyball_teams:
+                rosters = [pool.submit(get_volleyball_conference_teams, season, group) for group in VOLLEYBALL_MAJOR_GROUPS]
+                try:
+                    volleyball_teams[season] = frozenset().union(*(roster.result() for roster in rosters))
+                except (requests.RequestException, ValueError) as exc:
+                    logger.warning("Volleyball conference rosters unavailable for %s (%s)", season, type(exc).__name__)
+                    volleyball_teams[season] = None
+            teams = volleyball_teams[season]
+            return teams is None or card["away_team_id"] in teams or card["home_team_id"] in teams
         conferences = MAJOR_CONFERENCES.get(sport)
-        return not major_only or conferences is None or any(
+        return conferences is None or any(
             card.get(f"{side}_conference_id") in conferences
             or (sport == "cfb" and card.get(f"{side}_team_id") == NOTRE_DAME_TEAM_ID)
             for side in ("away", "home")

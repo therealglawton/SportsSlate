@@ -8,12 +8,21 @@ from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
 ESPN_SCOREBOARD_URLS = {
+    "wvb": "https://site.api.espn.com/apis/site/v2/sports/volleyball/womens-college-volleyball/scoreboard",
     "cbb": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard",
     "nba": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
     "nhl": "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard",
     "cfb": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard",
     "nfl": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
 }
+VOLLEYBALL_GROUPS_URL = (
+    "https://sports.core.api.espn.com/v2/sports/volleyball/leagues/womens-college-volleyball"
+    "/seasons/{season}/types/2/groups/{group_id}/teams"
+)
+NCAA_VOLLEYBALL_TOURNAMENT = re.compile(
+    r"\bNCAA\s+(?:.*?\bVolleyball\s+)?(?:Championship|Tournament)\b",
+    re.IGNORECASE,
+)
 
 def _scoreboard_url_for_sport(sport: str) -> str:
     return ESPN_SCOREBOARD_URLS.get(sport, ESPN_SCOREBOARD_URLS["cbb"])
@@ -48,6 +57,28 @@ def get_scoreboard_snapshot(date_espn: str, sport: str = "cbb") -> Snapshot:
         ttl,
         max_stale=max(900, ttl * 4),
     )
+
+def get_volleyball_conference_teams(season: int, group_id: str) -> frozenset[str]:
+    def fetch() -> frozenset[str]:
+        response = requests.get(
+            VOLLEYBALL_GROUPS_URL.format(season=season, group_id=group_id),
+            params={"limit": 100},
+            timeout=5,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list) or not items or payload.get("count") != len(items):
+            raise ValueError("Incomplete ESPN volleyball conference roster")
+        team_ids = {
+            match[1] for item in items if isinstance(item, dict)
+            if (match := re.search(r"/teams/(\d+)(?:\?|$)", str(item.get("$ref", ""))))
+        }
+        if len(team_ids) != len(items):
+            raise ValueError("Invalid ESPN volleyball conference roster")
+        return frozenset(team_ids)
+
+    return snapshots.get(("wvb-conference", season, group_id), fetch, 86400, max_stale=604800).data
 
 def _extract_conference(team: dict) -> dict:
     """
@@ -140,7 +171,22 @@ def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> d
         "last_play": last_play_text,
     }
 
-def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
+def period_scores(competition: dict) -> list[dict]:
+    scores = {}
+    for competitor in competition.get("competitors") or []:
+        side = competitor.get("homeAway")
+        if side not in ("away", "home"):
+            continue
+        for line in competitor.get("linescores") or []:
+            if not isinstance(line, dict):
+                continue
+            period, value = line.get("period"), line.get("value")
+            if isinstance(period, int) and isinstance(value, (int, float)):
+                scores.setdefault(period, {"period": period})[side] = int(value)
+    return [scores[period] for period in sorted(scores)]
+
+
+def parse_games(scoreboard_json: dict, *, football: bool = False, volleyball: bool = False) -> list[dict]:
     events = scoreboard_json.get("events", []) or []
     games = []
 
@@ -267,7 +313,20 @@ def parse_games(scoreboard_json: dict, *, football: bool = False) -> list[dict]:
             "away_score": away_score,
             "home_score": home_score,
         }
-        if is_pregame(stype):
+        if volleyball:
+            game["period_scores"] = period_scores(comp)
+            event_notes = [
+                note["headline"] for note in comp.get("notes") or []
+                if isinstance(note, dict) and note.get("type") == "event" and isinstance(note.get("headline"), str)
+                and note["headline"]
+            ]
+            game["match_round"] = next(iter(event_notes), "")
+            game["ncaa_tournament"] = any(
+                NCAA_VOLLEYBALL_TOURNAMENT.search(note) for note in event_notes
+            )
+            game["season_year"] = (ev.get("season") or {}).get("year")
+            game["venue"] = (comp.get("venue") or {}).get("fullName") or ""
+        elif is_pregame(stype):
             odds = read_pregame_odds(comp.get("odds") or [], comp.get("competitors") or [])
             if odds:
                 game["pregame_odds"] = odds
@@ -288,6 +347,8 @@ def espn_game_url(event_id: str | None, sport: str = "cbb") -> str:
         return f"https://www.espn.com/nfl/game?gameId={event_id}"
     if sport in ("nba", "nhl"):
         return f"https://www.espn.com/{sport}/game?gameId={event_id}"
+    if sport == "wvb":
+        return "https://www.espn.com/womens-college-volleyball/scoreboard"
     return f"https://www.espn.com/mens-college-basketball/game?gameId={event_id}"
 
 def urls_by_event_id(date_espn: str, sport: str = "cbb") -> dict[str, str]:

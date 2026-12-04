@@ -26,9 +26,10 @@ const SPORT_TABS = {
   nba: "tabNba",
   nhl: "tabNhl",
   pga: "tabPga",
+  wvb: "tabWvb",
 };
 const ALL_SPORTS = Object.keys(SPORT_TABS);
-const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", pga: "PGA Tour" };
+const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", pga: "PGA Tour", wvb: "Women’s volleyball" };
 const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 
 const state = {
@@ -924,7 +925,8 @@ function renderCards(games) {
   const date = $("datePicker")?.value || todayIsoLocal();
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
-  const showsLiveScoreboard = state.sport === "nba" || state.sport === "nhl";
+  const isVolleyball = state.sport === "wvb";
+  const showsLiveScoreboard = state.sport === "nba" || state.sport === "nhl" || isVolleyball;
   board.innerHTML = "";
 
   if (!games.length) {
@@ -1075,6 +1077,7 @@ function renderCards(games) {
       card.appendChild(badge);
       card.appendChild(matchup);
       appendPregameSpread(card, state.sport, g);
+      if (isVolleyball) appendVolleyballContext(card, g);
       card.appendChild(meta);
 
       board.appendChild(card);
@@ -1111,6 +1114,7 @@ function renderCards(games) {
     if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
       card.appendChild(main);
     }
+    if (isVolleyball) appendVolleyballContext(card, g);
 
     // Show probable starting pitchers for upcoming games when available
     const probDiv = document.createElement("div");
@@ -1996,6 +2000,18 @@ async function fetchScoreData(url, timeoutMs = 15000) {
   }
 }
 
+function appendVolleyballContext(card, game) {
+  const set = game.status_state === "in" && game.period_scores?.find((entry) => entry.period === game.period);
+  const info = [set && set.away != null && set.home != null ? "Set " + set.period + " points · " + set.away + "–" + set.home : "",
+    game.match_round].filter(Boolean);
+  for (const label of info) {
+    const line = document.createElement("span");
+    line.className = "live-now-network";
+    line.textContent = label;
+    card.appendChild(line);
+  }
+}
+
 function buildLivePgaLeaders(leaders) {
   const list = document.createElement("span");
   list.className = "live-now-pga-leaders";
@@ -2076,8 +2092,10 @@ function renderLiveSlate(data) {
       const score = document.createElement("strong");
       score.className = "live-now-score";
       score.textContent = game.away_score + "–" + game.home_score;
+      if (game.sport === "wvb") score.textContent += " sets";
       card.appendChild(score);
     }
+    if (game.sport === "wvb") appendVolleyballContext(card, detailsGame);
     appendPregameSpread(card, game.sport, detailsGame);
     if (game.network) {
       const network = document.createElement("span");

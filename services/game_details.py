@@ -5,31 +5,15 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
-from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games
+from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games, period_scores
 from services.espn_analytics import latest_win_probability, matchup_predictor
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import snapshots
 
-GameSport = Literal["nfl", "cfb", "cbb", "nba", "nhl", "mlb"]
+GameSport = Literal["nfl", "cfb", "cbb", "nba", "nhl", "mlb", "wvb"]
 logger = logging.getLogger(__name__)
 RECENT_PLAY_LIMIT = 6
-
-
-def _period_scores(competition: dict) -> list[dict]:
-    scores = {}
-    for competitor in competition.get("competitors") or []:
-        side = competitor.get("homeAway")
-        if side not in ("away", "home"):
-            continue
-        for line in competitor.get("linescores") or []:
-            if not isinstance(line, dict):
-                continue
-            period = line.get("period")
-            value = line.get("value")
-            if isinstance(period, int) and isinstance(value, (int, float)):
-                scores.setdefault(period, {"period": period})[side] = int(value)
-    return [scores[period] for period in sorted(scores)]
 
 
 def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
@@ -203,7 +187,7 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     date_key = game_date.strftime("%Y%m%d")
     scoreboard = get_mlb_scoreboard_snapshot(date_key) if sport == "mlb" else get_scoreboard_snapshot(date_key, sport)
     raw = next((event for event in scoreboard.data["events"] if str(event.get("id")) == event_id), None)
-    games = parse_games({"events": [raw]}, football=sport in ("nfl", "cfb")) if raw else []
+    games = parse_games({"events": [raw]}, football=sport in ("nfl", "cfb"), volleyball=sport == "wvb") if raw else []
     if not games:
         raise HTTPException(status_code=404, detail="That game is unavailable on the selected date.")
 
@@ -211,17 +195,17 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     competition = raw["competitions"][0]
     status_type = (competition.get("status") or {}).get("type") or {}
     game["url"] = mlb_game_url(event_id) if sport == "mlb" else espn_game_url(event_id, sport)
-    period_scores = _period_scores(competition)
+    game_period_scores = game["period_scores"] if sport == "wvb" else period_scores(competition)
     if sport == "cbb" and game["status_state"] == "in" and game["period"] == 1:
         # All points scored so far belong to H1, even if ESPN's line score lags.
-        first_half = period_scores[0] if period_scores and period_scores[0]["period"] == 1 else {"period": 1}
+        first_half = game_period_scores[0] if game_period_scores and game_period_scores[0]["period"] == 1 else {"period": 1}
         for side in ("away", "home"):
             score = game[f"{side}_score"]
             if score is not None:
                 first_half[side] = score
-        if len(first_half) > 1 and (not period_scores or period_scores[0] is not first_half):
-            period_scores.insert(0, first_half)
-    game["period_scores"] = period_scores
+        if len(first_half) > 1 and (not game_period_scores or game_period_scores[0] is not first_half):
+            game_period_scores.insert(0, first_half)
+    game["period_scores"] = game_period_scores
     competitors = competition.get("competitors") or []
     for competitor in competitors:
         side = competitor.get("homeAway")
@@ -233,6 +217,8 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
         "game": game, "plays": None, "box_score": None, "matchup_predictor": None, "win_probability": None,
         "summary_stale": False, "snapshot": scoreboard.metadata(),
     }
+    if sport == "wvb":
+        return response
     if is_pregame(status_type) and not scoreboard.stale:
         try:
             if sport == "mlb":

@@ -1,4 +1,4 @@
-const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", "nhl"]);
+const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", "nhl", "wvb"]);
 let activeGameDetails = null;
 
 function gameDetailsTitle(game) {
@@ -168,6 +168,7 @@ async function refreshGameDetails(force = false) {
 function gamePeriodLabel(sport, period, statusDetail = "") {
   if (!Number.isInteger(period) || period < 1) return "";
   if (sport === "mlb") return String(period);
+  if (sport === "wvb") return "S" + period;
   const [regulation, prefix] = sport === "nhl" ? [3, "P"] : sport === "cbb" ? [2, "H"] : [4, "Q"];
   if (period <= regulation) return prefix + period;
   if (sport === "nhl" && period === 5 && /\b(?:SO|shootout)\b/i.test(statusDetail)) return "SO";
@@ -205,7 +206,7 @@ function renderGamePeriodScores(selection) {
     const showTotal = offset === 0;
     const table = document.createElement("table");
     const label = sport === "mlb" ? "Score by inning" : sport === "cbb" ? "Score by half"
-      : sport === "nhl" ? "Score by period" : "Score by quarter";
+      : sport === "nhl" ? "Score by period" : sport === "wvb" ? "Score by set" : "Score by quarter";
     const continuation = sport === "mlb" ? "Remaining innings" : "Additional overtime periods";
     table.setAttribute("aria-label", offset ? continuation : periods.length ? label : "Game score");
     const header = table.createTHead().insertRow();
@@ -214,7 +215,7 @@ function renderGamePeriodScores(selection) {
       const cell = gameStatHeading(header, gamePeriodLabel(sport, period, game.status_detail), "col");
       if (game.status_state === "in" && period === game.period) cell.classList.add("game-details-period-current");
     }
-    if (showTotal) gameStatHeading(header, "Total", "col").classList.add("game-details-total-heading");
+    if (showTotal) gameStatHeading(header, sport === "wvb" ? "Sets" : "Total", "col").classList.add("game-details-total-heading");
 
     const body = table.createTBody();
     for (const side of ["away", "home"]) {
@@ -512,7 +513,7 @@ function renderGamePregameOdds(container, selection) {
 function renderGamePregame(selection) {
   const container = $("gameDetailsPregamePanel");
   container.replaceChildren();
-  if (!isGamePregame(selection.game)) return;
+  if (!isGamePregame(selection.game) || selection.sport === "wvb") return;
   const analytics = document.createElement("div");
   analytics.className = "game-details-pregame-analytics";
   if (selection.matchupPredictor) {
@@ -528,8 +529,8 @@ function renderGamePregame(selection) {
 }
 
 function renderGameDetailsPanels(selection) {
-  const pregame = isGamePregame(selection.game);
-  const showGameSections = !pregame && selection.sport !== "mlb";
+  const pregame = selection.sport !== "wvb" && isGamePregame(selection.game);
+  const showGameSections = !pregame && selection.sport !== "mlb" && selection.sport !== "wvb";
   const showStats = showGameSections && selection.section === "stats";
   const hasTorvik = selection.sport === "cbb" && selection.game.status_state === "in";
   const showTorvik = hasTorvik && selection.section === "torvik";
@@ -578,8 +579,12 @@ function renderGameDetails(selection, status) {
   if (statusLine.textContent !== status) statusLine.textContent = status;
   statusLine.hidden = !status;
   $("gameDetailsNetwork").textContent = game.network || "";
+  const volleyballInfo = $("gameDetailsVolleyballInfo");
+  volleyballInfo.textContent = sport === "wvb" ? [game.match_round, game.venue].filter(Boolean).join(" · ") : "";
+  volleyballInfo.hidden = !volleyballInfo.textContent;
   const espn = $("gameDetailsEspn");
   espn.hidden = !game.url;
+  espn.textContent = sport === "wvb" ? "ESPN scoreboard ↗" : "Open on ESPN ↗";
   if (game.url) espn.href = game.url;
   else espn.removeAttribute("href");
 

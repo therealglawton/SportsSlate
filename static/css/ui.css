@@ -264,6 +264,9 @@ html.nba #clearFilters,
 html.nhl #thrillGroup,
 html.nhl #confGroup,
 html.nhl #clearFilters,
+html.wvb #thrillGroup,
+html.wvb #confGroup,
+html.wvb #clearFilters,
 html.cfb #thrillGroup {
   display: none !important;
 }
