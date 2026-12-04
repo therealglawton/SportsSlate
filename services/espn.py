@@ -38,6 +38,9 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb") -> dict:
     if sport == "cbb":
         # ESPN group 50 is Men\'s D-I basketball; keep this for CBB only.
         params["groups"] = 50
+    elif sport == "cfb":
+        # The default football feed is FBS. Group 99 also includes FCS, D-II and D-III.
+        params["groups"] = 99
     try:
         r = requests.get(url, params=params, timeout=8)
     except Exception as e:
@@ -343,14 +346,15 @@ def parse_games(scoreboard_json: dict, *, football: bool = False, volleyball: bo
             "away_score": away_score,
             "home_score": home_score,
         }
+        event_notes = [
+            note["headline"] for note in comp.get("notes") or []
+            if isinstance(note, dict) and note.get("type") == "event" and isinstance(note.get("headline"), str)
+            and note["headline"]
+        ]
+        if volleyball or event_notes:
+            game["match_round"] = next(iter(event_notes), "")
         if volleyball:
             game["period_scores"] = period_scores(comp)
-            event_notes = [
-                note["headline"] for note in comp.get("notes") or []
-                if isinstance(note, dict) and note.get("type") == "event" and isinstance(note.get("headline"), str)
-                and note["headline"]
-            ]
-            game["match_round"] = next(iter(event_notes), "")
             game["ncaa_tournament"] = any(
                 NCAA_VOLLEYBALL_TOURNAMENT.search(note) for note in event_notes
             )

@@ -129,6 +129,36 @@ class ScoreboardTests(unittest.TestCase):
                     self.assertNotIn("football_live", final)
         self.assertEqual(upstream.call_args_list, [call("20251115", "nfl"), call("20251115", "cfb")])
 
+    def test_lower_division_football_uses_the_same_events_for_favorites_and_details(self):
+        kickoff = "2026-12-05T18:00Z"
+        event = game("401937274", "pre", kickoff)
+        competition = event["competitions"][0]
+        competition["competitors"][0]["team"].update(id="2810", shortDisplayName="Hardin-Simmons")
+        competition["competitors"][1]["team"].update(id="272", shortDisplayName="UW-Platteville")
+        competition["status"]["type"] = {"state": "pre", "name": "STATUS_SCHEDULED"}
+        competition["notes"] = [{"type": "event", "headline": "Division III Championship - Third Round"}]
+        response = Mock(status_code=200)
+        response.json.return_value = {"events": [event]}
+        selected = date(2026, 12, 5)
+        with (
+            patch.object(espn, "snapshots", SnapshotCache()),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(espn.requests, "get", return_value=response) as get,
+            patch.object(game_details, "_fetch_espn_summary", return_value={}),
+        ):
+            favorite_card, = slate.get_day_slate(["cfb"], selected)["games"]
+            schedule_card, = build.build_games_for_date("20261205", selected.isoformat(), "cfb")["games"]
+            overlay = game_details.get_game_details("cfb", "401937274", selected)
+        get.assert_called_once_with(espn.ESPN_SCOREBOARD_URLS["cfb"],
+                                    params={"dates": "20261205", "limit": 500, "groups": 99}, timeout=8)
+        self.assertEqual(favorite_card["home_team_id"], "272")
+        self.assertEqual(favorite_card["start"], kickoff)
+        self.assertEqual(favorite_card["match_round"], "Division III Championship - Third Round")
+        self.assertEqual(schedule_card["event_id"], favorite_card["id"])
+        self.assertEqual(overlay["game"]["event_id"], favorite_card["id"])
+        self.assertIsNone(overlay["plays"])
+        self.assertIsNone(overlay["box_score"])
+
     def test_kickoffs_keep_future_mode(self):
         snapshot = Snapshot({"events": [game("scheduled", "pre")]}, 123)
         with patch.object(build, "get_scoreboard_snapshot", return_value=snapshot):
@@ -713,7 +743,7 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual([game["id"] for game in data["upcoming"]], ["today", "tomorrow"])
         self.assertEqual(data["unavailable_sports"], ["pga"])
 
-    def test_basketball_uses_daily_queries_and_stops_when_enough_games_are_found(self):
+    def test_college_basketball_and_football_use_daily_lookahead_queries(self):
         def scoreboard(_sport, date_key):
             if date_key == "20251116":
                 events = [game(str(i), "pre", f"2025-11-16T17:{i:02d}:00Z") for i in range(8)]
@@ -721,10 +751,11 @@ class LiveSlateTests(unittest.TestCase):
                 events = []
             return Snapshot({"events": events}, 123)
 
-        with patch.object(slate, "_scoreboard", side_effect=scoreboard) as provider:
-            data = slate.get_live_slate(["cbb"], self.selected_date, now=self.now)
-        self.assertEqual(provider.call_args_list, [call("cbb", "20251115"), call("cbb", "20251116")])
-        self.assertEqual(len(data["upcoming"]), 6)
+        for sport in ("cbb", "cfb"):
+            with self.subTest(sport=sport), patch.object(slate, "_scoreboard", side_effect=scoreboard) as provider:
+                data = slate.get_live_slate([sport], self.selected_date, now=self.now)
+                self.assertEqual(provider.call_args_list, [call(sport, "20251115"), call(sport, "20251116")])
+                self.assertEqual(len(data["upcoming"]), 6)
 
 
 if __name__ == "__main__":

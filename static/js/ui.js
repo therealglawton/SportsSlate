@@ -1086,7 +1086,7 @@ function renderCards(games) {
       card.appendChild(badge);
       card.appendChild(matchup);
       appendPregameSpread(card, state.sport, g);
-      if (isVolleyball) appendVolleyballContext(card, g);
+      if (isVolleyball || state.sport === "cfb") appendGameContext(card, g, state.sport);
       card.appendChild(meta);
 
       board.appendChild(card);
@@ -1123,7 +1123,7 @@ function renderCards(games) {
     if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
       card.appendChild(main);
     }
-    if (isVolleyball) appendVolleyballContext(card, g);
+    if (isVolleyball || state.sport === "cfb") appendGameContext(card, g, state.sport);
 
     // Show probable starting pitchers for upcoming games when available
     const probDiv = document.createElement("div");
@@ -2009,8 +2009,8 @@ async function fetchScoreData(url, timeoutMs = 15000) {
   }
 }
 
-function appendVolleyballContext(card, game) {
-  const set = game.status_state === "in" && game.period_scores?.find((entry) => entry.period === game.period);
+function appendGameContext(card, game, sport) {
+  const set = sport === "wvb" && game.status_state === "in" && game.period_scores?.find((entry) => entry.period === game.period);
   const info = [set && set.away != null && set.home != null ? "Set " + set.period + " points · " + set.away + "–" + set.home : "",
     game.match_round].filter(Boolean);
   for (const label of info) {
@@ -2116,7 +2116,7 @@ function renderLiveSlate(data) {
       if (game.sport === "wvb") score.textContent += " sets";
       card.appendChild(score);
     }
-    if (game.sport === "wvb") appendVolleyballContext(card, detailsGame);
+    if (game.sport === "wvb" || game.sport === "cfb") appendGameContext(card, detailsGame, game.sport);
     appendPregameSpread(card, game.sport, detailsGame);
     if (game.network) {
       const network = document.createElement("span");

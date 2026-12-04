@@ -107,6 +107,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             })
             if "pregame_odds" in game:
                 cards[-1]["pregame_odds"] = game["pregame_odds"]
+            if sport == "cfb" and game.get("match_round"):
+                cards[-1]["match_round"] = game["match_round"]
             if sport == "wvb":
                 cards[-1].update(
                     period_scores=game["period_scores"], match_round=game["match_round"], venue=game["venue"],
@@ -303,26 +305,27 @@ def get_live_slate(
         upcoming = scheduled(today_cards)
         if len(upcoming) < UPCOMING_LIMIT and lookahead:
             start_date = selected_date + timedelta(days=1)
-            # ESPN's monthly queries cover this window for less dense leagues.
-            # College basketball can hit ESPN's monthly item limit, so query it by day.
-            other_sports = [sport for sport in sports if sport != "cbb"]
+            # The all-division football and college basketball feeds can truncate a month.
+            daily_sports = [sport for sport in sports if sport in ("cfb", "cbb")]
+            other_sports = [sport for sport in sports if sport not in daily_sports]
             for month in dict.fromkeys((start_date.strftime("%Y%m"), end_date.strftime("%Y%m"))):
                 later, later_stale, later_unavailable = _load(other_sports, month, start_date)
                 upcoming.extend(scheduled(later))
                 stale.update(later_stale)
                 unavailable.update(later_unavailable)
 
-            if "cbb" in sports:
+            if daily_sports:
                 for offset in range(1, lookahead + 1):
                     day = selected_date + timedelta(days=offset)
                     earlier = {(card["sport"], card["id"]) for card in upcoming if card["date"] < day.isoformat()}
                     if len(earlier) >= UPCOMING_LIMIT:
                         break
-                    later, later_stale, later_unavailable = _load(["cbb"], day.strftime("%Y%m%d"), day)
+                    later, later_stale, later_unavailable = _load(daily_sports, day.strftime("%Y%m%d"), day)
                     upcoming.extend(scheduled(later))
                     stale.update(later_stale)
                     unavailable.update(later_unavailable)
-                    if later_unavailable:
+                    daily_sports = [sport for sport in daily_sports if sport not in later_unavailable]
+                    if not daily_sports:
                         break
 
         unique = {(card["sport"], card["id"]): card for card in upcoming}

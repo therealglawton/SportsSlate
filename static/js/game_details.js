@@ -580,9 +580,10 @@ function renderGameDetails(selection, status) {
   if (statusLine.textContent !== status) statusLine.textContent = status;
   statusLine.hidden = !status;
   $("gameDetailsNetwork").textContent = game.network || "";
-  const volleyballInfo = $("gameDetailsVolleyballInfo");
-  volleyballInfo.textContent = sport === "wvb" ? [game.match_round, game.venue].filter(Boolean).join(" · ") : "";
-  volleyballInfo.hidden = !volleyballInfo.textContent;
+  const eventInfo = $("gameDetailsEventInfo");
+  eventInfo.textContent = sport === "wvb" ? [game.match_round, game.venue].filter(Boolean).join(" · ")
+    : sport === "cfb" ? (game.match_round || "") : "";
+  eventInfo.hidden = !eventInfo.textContent;
   const espn = $("gameDetailsEspn");
   espn.hidden = !game.url;
   espn.textContent = sport === "wvb" ? "ESPN scoreboard ↗" : "Open on ESPN ↗";
