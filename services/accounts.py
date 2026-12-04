@@ -1,4 +1,5 @@
 import hashlib
+import json
 import secrets
 import time
 from threading import Lock
@@ -25,6 +26,12 @@ SCHEMA = (
         team_id TEXT NOT NULL,
         label TEXT NOT NULL,
         PRIMARY KEY (google_sub, sport, team_id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS sports_slate_preferences (
+        google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
+        name TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (google_sub, name)
     )""",
 )
 
@@ -97,6 +104,33 @@ class AccountStore:
             conn.execute(text("DELETE FROM sports_slate_sessions WHERE token_hash = :token"), {
                 "token": token_hash(token),
             })
+
+    def get_preferences(self, google_sub: str) -> dict:
+        self._ensure_schema()
+        with self.engine.connect() as conn:
+            return self._read_preferences(conn, google_sub)
+
+    def set_preferences(self, google_sub: str, changes: dict, *, initialize: bool = False) -> dict:
+        self._ensure_schema()
+        with self.engine.begin() as conn:
+            if changes:
+                conflict = "DO NOTHING" if initialize else "DO UPDATE SET value = excluded.value"
+                conn.execute(text(f"""
+                    INSERT INTO sports_slate_preferences (google_sub, name, value)
+                    VALUES (:sub, :name, :value)
+                    ON CONFLICT (google_sub, name) {conflict}
+                """), [
+                    {"sub": google_sub, "name": name, "value": json.dumps(changes[name])}
+                    for name in sorted(changes)
+                ])
+            return self._read_preferences(conn, google_sub)
+
+    @staticmethod
+    def _read_preferences(conn, google_sub: str) -> dict:
+        rows = conn.execute(text("""
+            SELECT name, value FROM sports_slate_preferences WHERE google_sub = :sub
+        """), {"sub": google_sub})
+        return {name: json.loads(value) for name, value in rows}
 
     def list_favorites(self, google_sub: str) -> list[dict]:
         self._ensure_schema()

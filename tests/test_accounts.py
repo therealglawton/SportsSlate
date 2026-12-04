@@ -9,7 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 import app as scoreboard
 from routers.accounts import create_account_app
-from services.accounts import AccountStore
+from services.accounts import AccountStore, token_hash
 from services.snapshots import Snapshot
 
 
@@ -33,7 +33,7 @@ class AccountTests(unittest.TestCase):
         session_token = self.client.cookies[self.cookie]
         with TestClient(self.app, base_url=self.origin, cookies={self.cookie: session_token}) as new_client:
             session = new_client.get("/session")
-            self.assertEqual(session.json(), {"user": {"email": "fan@example.com"}})
+            self.assertEqual(session.json(), {"user": {"email": "fan@example.com", "id": token_hash("google-123")}})
             self.assertEqual(session.headers["cache-control"], "no-store")
         self.assertEqual(self.client.post("/logout", headers={"Origin": "https://other.test"}).status_code, 403)
         self.assertEqual(self.client.post("/logout", headers={"Origin": self.origin}).status_code, 200)
@@ -84,6 +84,44 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(response.json()["games"], [{"id": "game"}])
             self.assertEqual(slate.call_args.args[0], ["nba", "nhl"])
             self.assertEqual(client.get("/api/scoreboard?date=2026-12-04").status_code, 422)
+
+    def test_preferences_sync_by_account_without_overwriting_unrelated_fields(self):
+        origin = {"Origin": self.origin}
+        self.assertEqual(self.client.get("/preferences").status_code, 401)
+        first_token = self.store.start_session("first", "first@example.com", None)
+        self.client.cookies.set(self.cookie, first_token)
+        self.assertEqual(self.client.get("/preferences").json(), {"preferences": {}})
+        self.assertEqual(self.client.patch("/preferences", json={"live_major_only": True}).status_code, 403)
+
+        legacy = {"visible_sports": ["cfb", "cbb"], "live_major_only": True}
+        prefs = self.client.patch("/preferences?initialize=true", headers=origin, json=legacy)
+        self.assertEqual(prefs.json(), {"preferences": legacy})
+        self.assertEqual(prefs.headers["cache-control"], "no-store")
+        second_token = self.store.start_session("first", "first@example.com", None)
+        other_token = self.store.start_session("other", "other@example.com", None)
+        with (
+            TestClient(self.app, base_url=self.origin, cookies={self.cookie: second_token}) as second_browser,
+            TestClient(self.app, base_url=self.origin, cookies={self.cookie: other_token}) as other_account,
+        ):
+            self.assertEqual(second_browser.get("/preferences").json(), {"preferences": legacy})
+            football = {"cfb_division": "all", "cfb_conference": "p4:bigten"}
+            basketball = {"cbb_min_thrill": 60, "cbb_conference": "conf:7"}
+            self.assertEqual(second_browser.patch("/preferences", headers=origin, json=football).status_code, 200)
+            self.assertEqual(self.client.patch("/preferences", headers=origin, json=basketball).status_code, 200)
+            expected = {**legacy, **football, **basketball}
+            stale_import = second_browser.patch("/preferences?initialize=true", headers=origin, json={
+                "visible_sports": ["nhl"],
+                "live_major_only": False,
+            })
+            self.assertEqual(stale_import.json(), {"preferences": expected})
+            self.assertEqual(second_browser.get("/preferences").json(), {"preferences": expected})
+            stale_tab = {**origin, "X-SportsSlate-Account": token_hash("first")}
+            self.assertEqual(other_account.get("/preferences", headers=stale_tab).status_code, 409)
+            self.assertEqual(other_account.patch("/preferences", headers=stale_tab, json=football).status_code, 409)
+            self.assertEqual(other_account.get("/preferences").json(), {"preferences": {}})
+            for invalid in ({"date": "2026-12-04"}, {"visible_sports": []}, {"cfb_division": "d3"},
+                            {"cbb_min_thrill": 41}, {"live_major_only": "true"}):
+                self.assertEqual(self.client.patch("/preferences", headers=origin, json=invalid).status_code, 422)
 
     def test_team_search_distinguishes_school_programs_and_handles_a_feed_outage(self):
         def directory(sport):

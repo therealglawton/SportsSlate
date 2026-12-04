@@ -72,6 +72,7 @@
     signIn.hidden = Boolean(user);
     profileAction.hidden = signOut.hidden = !user;
     if (typeof setFavoritesAccount === "function") setFavoritesAccount(user);
+    if (typeof setScoreboardPreferencesAccount === "function") setScoreboardPreferencesAccount(user);
   }
 
   async function loadSession(message = "") {
@@ -88,6 +89,8 @@
       status.textContent = "Account status is temporarily unavailable.";
     }
   }
+
+  document.addEventListener("sportsslate:refresh-account", () => loadSession());
 
   signIn.addEventListener("click", async () => {
     if (!needsRetry) {

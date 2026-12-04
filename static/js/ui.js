@@ -95,7 +95,7 @@ function getPersistedDate() {
   }
 }
 
-function getPersistedVisibleSports() {
+function getPersistedVisibleSports(fallback = ALL_SPORTS) {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_VISIBLE_SPORTS));
     if (Array.isArray(saved)) {
@@ -105,7 +105,144 @@ function getPersistedVisibleSports() {
   } catch {
     // Storage can be unavailable or contain an invalid value.
   }
-  return ALL_SPORTS;
+  return fallback;
+}
+
+let preferenceSync = null;
+
+function guestScoreboardPreferences() {
+  const preferences = {};
+  const sports = getPersistedVisibleSports(null);
+  if (sports) preferences.visible_sports = sports;
+  try {
+    const majorOnly = localStorage.getItem(STORAGE_KEY_LIVE_MAJOR_ONLY);
+    if (majorOnly === "true" || majorOnly === "false") {
+      preferences.live_major_only = majorOnly === "true";
+    }
+  } catch {
+    // Guests can use the default filters without browser storage.
+  }
+  return preferences;
+}
+
+function applyScoreboardPreferences(preferences) {
+  const visibleSports = preferences.visible_sports ?? ALL_SPORTS;
+  const sportsChanged = state.visibleSports.join(",") !== visibleSports.join(",");
+  const majorOnly = preferences.live_major_only ?? false;
+  const majorChanged = state.liveMajorOnly !== majorOnly;
+  const cbb = { minThrill: preferences.cbb_min_thrill ?? 0, confChoice: preferences.cbb_conference ?? "" };
+  const cfb = { division: preferences.cfb_division ?? "fbs", confChoice: preferences.cfb_conference ?? "" };
+  const divisionChanged = state.filters.cfb.division !== cfb.division;
+  const currentFilters = state.filters[state.sport];
+  const nextFilters = { cbb, cfb }[state.sport];
+  const filtersChanged = currentFilters && (
+    currentFilters.confChoice !== nextFilters.confChoice || currentFilters.minThrill !== nextFilters.minThrill
+  );
+
+  state.visibleSports = visibleSports;
+  state.liveMajorOnly = majorOnly;
+  state.filters = { cbb, cfb };
+  if ($("liveMajorOnly")) $("liveMajorOnly").checked = majorOnly;
+  if ($("minThrill")) $("minThrill").value = String(cbb.minThrill);
+  if ($("cfbDivision")) $("cfbDivision").value = cfb.division;
+
+  if (sportsChanged && SPORT_TABS[state.sport] && !visibleSports.includes(state.sport)) {
+    setSport(visibleSports[0]);
+    return;
+  }
+  if (sportsChanged) renderSportTabs();
+  if ((state.sport === "live" && (sportsChanged || majorChanged)) || (state.sport === "cfb" && divisionChanged)) {
+    loadGames();
+  } else if (filtersChanged && state.hasData) {
+    buildConferenceOptions();
+    applySortAndRender();
+  }
+}
+
+function setScoreboardPreferencesAccount(user) {
+  if (preferenceSync?.id === user?.id) return;
+  const previous = preferenceSync;
+  preferenceSync = user ? { id: user.id, loaded: false, running: false, pending: {} } : null;
+  setPreferenceSyncError(false);
+  if (previous) applyScoreboardPreferences(guestScoreboardPreferences());
+  if (preferenceSync) return syncScoreboardPreferences();
+}
+
+function setPreferenceSyncError(visible) {
+  const status = $("preferencesStatus");
+  if (status) status.hidden = !visible;
+}
+
+async function requestScoreboardPreferences(sync, changes, initialize = false) {
+  const url = "/api/account/preferences" + (initialize ? "?initialize=true" : "");
+  const response = await fetch(url, {
+    cache: "no-store",
+    headers: {
+      "X-SportsSlate-Account": sync.id,
+      ...(changes && { "Content-Type": "application/json" }),
+    },
+    ...(changes && {
+      method: "PATCH",
+      body: JSON.stringify(changes),
+      keepalive: true,
+    }),
+  });
+  if ((response.status === 401 || response.status === 409) && sync === preferenceSync) {
+    document.dispatchEvent(new Event("sportsslate:refresh-account"));
+  }
+  if (!response.ok) throw new Error("Could not sync scoreboard preferences");
+  return (await response.json()).preferences;
+}
+
+async function syncScoreboardPreferences(refresh = false) {
+  const sync = preferenceSync;
+  if (!sync || sync.running) return;
+  sync.running = true;
+  let changes;
+  try {
+    if (!sync.loaded || (refresh && !Object.keys(sync.pending).length)) {
+      let saved = await requestScoreboardPreferences(sync);
+      if (sync !== preferenceSync) return;
+      if (!sync.loaded && !Object.keys(saved).length) {
+        const legacy = guestScoreboardPreferences();
+        if (Object.keys(legacy).length) saved = await requestScoreboardPreferences(sync, legacy, true);
+        if (sync !== preferenceSync) return;
+      }
+      sync.loaded = true;
+      applyScoreboardPreferences({ ...saved, ...sync.pending });
+    }
+    while (sync === preferenceSync && Object.keys(sync.pending).length) {
+      changes = sync.pending;
+      sync.pending = {};
+      const saved = await requestScoreboardPreferences(sync, changes);
+      if (sync !== preferenceSync) return;
+      changes = null;
+      applyScoreboardPreferences({ ...saved, ...sync.pending });
+    }
+    setPreferenceSyncError(false);
+  } catch {
+    if (changes) sync.pending = { ...changes, ...sync.pending };
+    if (sync === preferenceSync) setPreferenceSyncError(true);
+  } finally {
+    sync.running = false;
+  }
+}
+
+function saveScoreboardPreferences(changes) {
+  if (preferenceSync) {
+    Object.assign(preferenceSync.pending, changes);
+    return syncScoreboardPreferences();
+  }
+  try {
+    if ("visible_sports" in changes) {
+      localStorage.setItem(STORAGE_KEY_VISIBLE_SPORTS, JSON.stringify(changes.visible_sports));
+    }
+    if ("live_major_only" in changes) {
+      localStorage.setItem(STORAGE_KEY_LIVE_MAJOR_ONLY, String(changes.live_major_only));
+    }
+  } catch {
+    // Storage is optional for guest filters.
+  }
 }
 
 function renderSportTabs() {
@@ -180,7 +317,7 @@ function setSport(sport, date = "", { allowHidden = false } = {}) {
   if (confFilterEl) confFilterEl.disabled = !(sport === "cbb" || sport === "cfb");
 
   const cfbDivision = $("cfbDivision");
-  if (sport === "cfb") state.filters.cfb.division = "fbs";
+  if (sport === "cfb" && !preferenceSync) state.filters.cfb.division = "fbs";
   if (cfbDivision) {
     cfbDivision.hidden = sport !== "cfb";
     cfbDivision.value = state.filters.cfb.division;
@@ -198,21 +335,10 @@ function wireTabs() {
   $("retryFavorites")?.addEventListener("click", loadAccountFavorites);
   wireFavoriteSearch();
   const majorFilter = $("liveMajorOnly");
-  if (majorFilter) {
-    try {
-      state.liveMajorOnly = localStorage.getItem(STORAGE_KEY_LIVE_MAJOR_ONLY) === "true";
-    } catch {
-      // The filter still works if storage is unavailable.
-    }
-    majorFilter.checked = state.liveMajorOnly;
-  }
+  if (majorFilter) majorFilter.checked = state.liveMajorOnly;
   majorFilter?.addEventListener("change", () => {
     state.liveMajorOnly = majorFilter.checked;
-    try {
-      localStorage.setItem(STORAGE_KEY_LIVE_MAJOR_ONLY, String(state.liveMajorOnly));
-    } catch {
-      // The filter still works if storage is unavailable.
-    }
+    saveScoreboardPreferences({ live_major_only: state.liveMajorOnly });
     loadGames();
   });
   for (const [sport, id] of Object.entries(SPORT_TABS)) {
@@ -249,11 +375,7 @@ function wireSportPicker() {
     if (!visibleSports.length) return;
 
     state.visibleSports = visibleSports;
-    try {
-      localStorage.setItem(STORAGE_KEY_VISIBLE_SPORTS, JSON.stringify(visibleSports));
-    } catch {
-      // Apply the selection for the current page if storage is unavailable.
-    }
+    saveScoreboardPreferences({ visible_sports: visibleSports });
 
     dialog.close();
     if (state.sport === "live") {
@@ -1790,6 +1912,8 @@ function buildConferenceOptions() {
 
   const filters = state.filters[state.sport];
   const prev = filters.confChoice;
+  const previousLabel = sel.selectedOptions[0]?.value === prev
+    ? sel.selectedOptions[0].textContent : "";
 
   if (state.sport === "cfb") {
     sel.innerHTML = "";
@@ -1853,8 +1977,14 @@ function buildConferenceOptions() {
     }
   }
 
-  // Restore previous selection if still valid
+  // Keep a saved filter selectable when that conference has no games on this date.
   const allowedValues = new Set(Array.from(sel.options).map((o) => o.value));
+  if (preferenceSync && prev && !allowedValues.has(prev)) {
+    const label = previousLabel || { hi: "High Major", mid: "Mid Major" }[prev] || "Saved conference";
+    sel.appendChild(new Option(label, prev));
+    sel.value = prev;
+    return;
+  }
   if (prev && allowedValues.has(prev)) {
     sel.value = prev;
   } else {
@@ -1942,11 +2072,13 @@ function wireSorting() {
 function wireFilters() {
   $("cfbDivision")?.addEventListener("change", (event) => {
     state.filters.cfb.division = event.target.value;
+    saveScoreboardPreferences({ cfb_division: state.filters.cfb.division });
     loadGames();
   });
 
   $("minThrill")?.addEventListener("change", (e) => {
     state.filters.cbb.minThrill = Number(e.target.value) || 0;
+    saveScoreboardPreferences({ cbb_min_thrill: state.filters.cbb.minThrill });
     applySortAndRender();
   });
 
@@ -1956,14 +2088,17 @@ function wireFilters() {
     const filters = state.filters[state.sport];
     if (!filters) return;
     filters.confChoice = v;
+    saveScoreboardPreferences({ [state.sport + "_conference"]: v });
     applySortAndRender();
   });
 
   $("clearFilters")?.addEventListener("click", () => {
     const filters = state.filters[state.sport];
     if (!filters) return;
+    const changes = { [state.sport + "_conference"]: "" };
     if (state.sport === "cbb") {
       filters.minThrill = 0;
+      changes.cbb_min_thrill = 0;
       if ($("minThrill")) $("minThrill").value = "0";
     }
     filters.confChoice = "";
@@ -1972,11 +2107,14 @@ function wireFilters() {
 
     if (state.sport === "cfb" && filters.division !== "fbs") {
       filters.division = "fbs";
+      changes.cfb_division = "fbs";
       if ($("cfbDivision")) $("cfbDivision").value = "fbs";
+      saveScoreboardPreferences(changes);
       loadGames();
       return;
     }
 
+    saveScoreboardPreferences(changes);
     applySortAndRender();
   });
 
@@ -2340,13 +2478,20 @@ function boot() {
   // Start version check in background (non-blocking)
   checkAndHandleVersionUpdate();
   
+  const guestPreferences = guestScoreboardPreferences();
+  state.visibleSports = guestPreferences.visible_sports ?? ALL_SPORTS;
+  state.liveMajorOnly = guestPreferences.live_major_only ?? false;
   wireTabs();
   wireSportPicker();
   wireGameDetails();
   document.addEventListener("visibilitychange", refreshVisibleView);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) syncScoreboardPreferences(true);
+  });
+  window.addEventListener("online", () => syncScoreboardPreferences(true));
+  $("retryPreferences")?.addEventListener("click", () => syncScoreboardPreferences(true));
   wireSorting();
   wireFilters();
-  state.visibleSports = getPersistedVisibleSports();
 
   const isExistingTab = sessionStorage.getItem("sportsSlate_session_init") === "true";
   if (!isExistingTab) {

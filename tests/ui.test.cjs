@@ -178,6 +178,60 @@ test("reopening college football restores FBS while other views remain unfiltere
   assert.deepEqual(JSON.parse(result), ["true", null, null, "true"]);
 });
 
+test("signed-in preferences import guest choices, retry edits, and restore guest settings on logout", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      const requests = [];
+      const local = { sportsSlate_visibleSports: '["cfb","cbb"]', sportsSlate_liveMajorOnly: "true" };
+      const server = {};
+      let initialized;
+      let fail = true;
+      globalThis.localStorage = {
+        getItem: (key) => local[key] ?? null,
+        setItem: (key, value) => { local[key] = value; },
+      };
+      globalThis.fetch = async (url, options) => {
+        const changes = options.body && JSON.parse(options.body);
+        requests.push([url, options.method ?? "GET", changes]);
+        if (url.endsWith("initialize=true")) {
+          initialized = changes;
+          Object.assign(server, changes);
+        } else if (changes) {
+          if (fail) return { ok: false };
+          Object.assign(server, changes);
+        }
+        return { ok: true, json: async () => ({ preferences: { ...server } }) };
+      };
+      loadGames = () => {};
+      renderSportTabs = () => {};
+      applyScoreboardPreferences(guestScoreboardPreferences());
+      const signIn = setScoreboardPreferencesAccount({ id: "demo-account" });
+      await saveScoreboardPreferences({ cfb_division: "all" });
+      await signIn;
+      const afterFailure = state.filters.cfb.division;
+      fail = false;
+      await saveScoreboardPreferences({ cbb_min_thrill: 60, live_major_only: false });
+      const afterSave = [state.filters.cfb.division, state.filters.cbb.minThrill, state.liveMajorOnly];
+      setScoreboardPreferencesAccount(null);
+      return JSON.stringify({
+        initialized, afterFailure, afterSave, local, server,
+        guest: [state.visibleSports, state.filters.cfb.division, state.filters.cbb.minThrill, state.liveMajorOnly],
+        methods: requests.map((request) => request[1]),
+      });
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {
+    initialized: { visible_sports: ["cfb", "cbb"], live_major_only: true },
+    afterFailure: "all",
+    afterSave: ["all", 60, false],
+    local: { sportsSlate_visibleSports: '["cfb","cbb"]', sportsSlate_liveMajorOnly: "true" },
+    server: { visible_sports: ["cfb", "cbb"], live_major_only: false, cfb_division: "all", cbb_min_thrill: 60 },
+    guest: [["cfb", "cbb"], "fbs", 0, true],
+    methods: ["GET", "PATCH", "PATCH", "PATCH"],
+  });
+});
+
 test("basketball filters leave football games visible and survive switching sports", () => {
   const context = loadUi();
   const counts = vm.runInContext(String.raw`

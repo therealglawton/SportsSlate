@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import Literal
 from urllib.parse import urlsplit
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
@@ -8,11 +9,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from httpx import HTTPError
 from joserfc.errors import JoseError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
-from services.accounts import AccountStore, SESSION_LIFETIME
+from services.accounts import AccountStore, SESSION_LIFETIME, token_hash
 from services.slate import Sport
 
 
@@ -26,6 +27,24 @@ class FavoriteChange(BaseModel):
     team_id: str = Field(default="", pattern=r"^(?:[0-9]{1,20})?$")
     label: str = Field(default="", max_length=120)
     saved: bool
+
+
+class PreferenceChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    visible_sports: list[Sport] | None = Field(default=None, min_length=1, max_length=8)
+    live_major_only: StrictBool | None = None
+    cbb_min_thrill: Literal[0, 40, 50, 60, 70, 80] | None = None
+    cbb_conference: str | None = Field(default=None, pattern=r"^(?:hi|mid|conf:[0-9]{1,20})?$")
+    cfb_conference: Literal["", "p4", "nonp4", "p4:acc", "p4:big12", "p4:bigten", "p4:sec"] | None = None
+    cfb_division: Literal["fbs", "all"] | None = None
+
+    @field_validator("visible_sports")
+    @classmethod
+    def unique_sports(cls, value: list[Sport] | None) -> list[Sport] | None:
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("Choose each sport at most once")
+        return value
 
 
 def create_account_app(
@@ -63,8 +82,15 @@ def create_account_app(
     def require_account(request: Request):
         account = read_account(request)
         if account is None:
-            raise HTTPException(401, "Sign in to manage favorites", headers=PRIVATE_HEADERS)
+            raise HTTPException(401, "Sign in to manage your account", headers=PRIVATE_HEADERS)
         return account["google_sub"]
+
+    def require_preferences_account(request: Request):
+        google_sub = require_account(request)
+        expected = request.headers.get("x-sportsslate-account")
+        if expected is not None and expected != token_hash(google_sub):
+            raise HTTPException(409, "The signed-in account changed", headers=PRIVATE_HEADERS)
+        return google_sub
 
     @account_app.get("/login")
     async def login(request: Request):
@@ -99,7 +125,29 @@ def create_account_app(
     @account_app.get("/session")
     def session(request: Request):
         account = read_account(request)
-        return JSONResponse({"user": {"email": account["email"]} if account else None}, headers=PRIVATE_HEADERS)
+        user = {"email": account["email"], "id": token_hash(account["google_sub"])} if account else None
+        return JSONResponse({"user": user}, headers=PRIVATE_HEADERS)
+
+    @account_app.get("/preferences")
+    def preferences(request: Request):
+        google_sub = require_preferences_account(request)
+        try:
+            saved = store.get_preferences(google_sub)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not load preferences (%s)", type(exc).__name__)
+            raise HTTPException(503, "Preferences are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        return JSONResponse({"preferences": saved}, headers=PRIVATE_HEADERS)
+
+    @account_app.patch("/preferences")
+    def change_preferences(request: Request, change: PreferenceChange, initialize: bool = False):
+        check_origin(request)
+        google_sub = require_preferences_account(request)
+        try:
+            saved = store.set_preferences(google_sub, change.model_dump(exclude_none=True), initialize=initialize)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not save preferences (%s)", type(exc).__name__)
+            raise HTTPException(503, "Could not save your preferences", headers=PRIVATE_HEADERS) from exc
+        return JSONResponse({"preferences": saved}, headers=PRIVATE_HEADERS)
 
     @account_app.get("/favorites")
     def favorites(request: Request):
