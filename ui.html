@@ -23,6 +23,12 @@
       <h1 class="page-title">Today’s Sports Slate</h1>
     </header>
 
+    <div id="accountBar" class="account-bar" hidden>
+      <span id="accountIdentity" class="muted" hidden></span>
+      <button id="accountAction" class="secondary" type="button" hidden>Sign in with Google</button>
+      <p id="accountStatus" class="muted" role="status"></p>
+    </div>
+
     <div class="sports-nav">
       <div class="tabs" role="tablist" aria-label="Sport tabs">
         <button id="tabLive" class="tab active" type="button" role="tab" aria-selected="true">Live Now</button>
@@ -234,5 +240,6 @@
   <script src="/static/js/pga_dev.js?v=29"></script>
   <script src="/static/js/game_details.js"></script>
   <script src="/static/js/ui.js?v=29"></script>
+  <script src="/static/js/account.js" defer></script>
 </body>
 </html>

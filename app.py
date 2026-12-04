@@ -7,8 +7,9 @@ from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 import os
+import re
 import requests
-
+from routers.accounts import configure_accounts
 from utils.dates import TZ, today_yyyymmdd_eastern
 from services.espn import urls_by_event_id
 from services.build import build_games_for_date
@@ -19,6 +20,7 @@ from services.slate import SPORTS, Sport, get_live_slate
 from services.torvik import get_team_comparison
 
 app = FastAPI()
+ACCOUNTS_ENABLED = configure_accounts(app)
 
 # Version management (read once at startup)
 VERSION_PATH = Path(__file__).with_name("version.txt")
@@ -47,13 +49,12 @@ def root():
 UI_PATH = Path(__file__).with_name("ui.html")
 UI_PGA_DEV_PATH = Path(__file__).with_name("ui_pga_dev.html")
 
+
 @app.get("/ui", response_class=HTMLResponse)
 def ui():
     html_content = UI_PATH.read_text(encoding="utf-8")
     # Inject version into asset URLs and meta tag for cache busting
     # Use regex to handle existing version numbers in script tags
-    import re
-    
     # Replace CSS href
     html_content = re.sub(
         r'href="/static/css/ui\.css(\?v=[^"]*)?',
@@ -63,7 +64,7 @@ def ui():
     
     # Replace JS src (handles existing ?v=XX)
     html_content = re.sub(
-        r'src="/static/js/(ui|game_details)\.js(\?v=[^"]*)?',
+        r'src="/static/js/(ui|game_details|account)\.js(\?v=[^"]*)?',
         lambda match: f'src="/static/js/{match[1]}.js?v={APP_VERSION}',
         html_content
     )
@@ -85,17 +86,22 @@ def ui():
         'content=""',
         f'content="{APP_VERSION}"'
     )
+
+    if ACCOUNTS_ENABLED:
+        html_content = html_content.replace(
+            '<div id="accountBar" class="account-bar" hidden>',
+            '<div id="accountBar" class="account-bar">',
+        )
     
     return HTMLResponse(
         content=html_content,
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Referrer-Policy": "no-referrer"},
     )
 
 
 @app.get("/ui/pga-dev", response_class=HTMLResponse)
 def ui_pga_dev():
     html_content = UI_PGA_DEV_PATH.read_text(encoding="utf-8")
-    import re
 
     html_content = re.sub(
         r'href="/static/css/pga_dev\.css(\?v=[^"]*)?',

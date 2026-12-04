@@ -56,6 +56,32 @@ body {
   border-radius: 999px;
 }
 
+.account-bar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.account-bar button {
+  white-space: nowrap;
+}
+
+#accountIdentity {
+  overflow-wrap: anywhere;
+}
+
+#accountStatus {
+  margin: 0;
+  text-align: right;
+}
+
+#accountStatus:empty {
+  display: none;
+}
+
 .muted {
   color: var(--muted);
   font-size: 13px;

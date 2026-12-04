@@ -5,6 +5,48 @@ const { test } = require("node:test");
 
 const ui = fs.readFileSync("static/js/ui.js", "utf8").replace(/\nboot\(\);\s*$/, "");
 const gameDetails = fs.readFileSync("static/js/game_details.js", "utf8");
+const account = fs.readFileSync("static/js/account.js", "utf8");
+
+test("account requests stay optional and an outage can be retried", async () => {
+  const session = { user: { email: "fan@example.com" } };
+  let unavailable = true;
+  let requested;
+  let navigated;
+
+  async function loadAccount(hidden = false) {
+    const elements = {
+      accountBar: { hidden },
+      accountIdentity: { hidden: true },
+      accountAction: { hidden: true, addEventListener(_event, click) { this.click = click; } },
+      accountStatus: {},
+    };
+    await vm.runInNewContext(account, {
+      URL,
+      document: { getElementById: (id) => elements[id] },
+      window: { location: { href: "http://localhost:8765/ui", assign: (path) => { navigated = path; } } },
+      fetch: async (path, options) => {
+        requested = [path, options.method];
+        if (options.method === "POST") session.user = null;
+        return { ok: !unavailable, json: async () => session };
+      },
+    });
+    return elements;
+  }
+
+  const guest = await loadAccount(true);
+  assert.equal(requested, undefined);
+  assert.equal(guest.accountAction.hidden, true);
+  const accountBar = await loadAccount();
+  assert.equal(accountBar.accountAction.textContent, "Retry account");
+  unavailable = false;
+  await accountBar.accountAction.click();
+  assert.equal(accountBar.accountIdentity.textContent, "fan@example.com");
+  await accountBar.accountAction.click();
+  assert.deepEqual(requested, ["/api/account/logout", "POST"]);
+  assert.equal(accountBar.accountIdentity.hidden, true);
+  await accountBar.accountAction.click();
+  assert.equal(navigated, "/api/account/login");
+});
 
 function loadUi() {
   const picker = { value: "2025-11-15" };
