@@ -89,6 +89,13 @@ body {
   margin: 6px 0 14px;
 }
 
+.page-brand {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .page-title{
   margin: 0;
   font-size: 44px;
