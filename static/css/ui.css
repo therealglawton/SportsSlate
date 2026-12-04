@@ -42,6 +42,24 @@ body {
   font-size: 14px;
 }
 
+.scoreboard-footer {
+  margin-top: 12px;
+  text-align: right;
+}
+
+.scoreboard-footer a {
+  display: inline-block;
+  padding: 5px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.scoreboard-footer a:hover,
+.scoreboard-footer a:focus-visible {
+  text-decoration: underline;
+}
+
 .policy-page {
   max-width: 720px;
   line-height: 1.6;
