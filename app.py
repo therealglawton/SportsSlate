@@ -42,6 +42,21 @@ app.mount("/static", StaticFilesWithCache(directory=str(STATIC_DIR)), name="stat
 def favicon():
     return FileResponse(STATIC_DIR / "favicon.ico")
 
+
+@app.get("/manifest.webmanifest", include_in_schema=False)
+def web_app_manifest():
+    return FileResponse(STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/service-worker.js", include_in_schema=False)
+def service_worker():
+    return FileResponse(
+        STATIC_DIR / "js" / "service-worker.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/", include_in_schema=False)
 def root():
     return RedirectResponse(url="/ui")
@@ -76,7 +91,7 @@ def ui():
     
     # Replace JS src (handles existing ?v=XX)
     html_content = re.sub(
-        r'src="/static/js/(ui|game_details|account|favorites)\.js(\?v=[^"]*)?',
+        r'src="/static/js/(ui|game_details|account|favorites|pwa)\.js(\?v=[^"]*)?',
         lambda match: f'src="/static/js/{match[1]}.js?v={APP_VERSION}',
         html_content
     )

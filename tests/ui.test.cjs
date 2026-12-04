@@ -15,15 +15,34 @@ test("account requests stay optional and an outage can be retried", async () => 
   let navigated;
 
   async function loadAccount(hidden = false) {
+    function element(isHidden = false) {
+      return {
+        hidden: isHidden,
+        listeners: {},
+        attrs: {},
+        addEventListener(name, callback) { this.listeners[name] = callback; },
+        setAttribute(name, value) { this.attrs[name] = value; },
+        focus() { this.focused = true; },
+        showModal() { this.open = true; },
+      };
+    }
     const elements = {
-      accountBar: { hidden },
-      accountIdentity: { hidden: true },
-      accountAction: { hidden: true, addEventListener(_event, click) { this.click = click; } },
-      accountStatus: {},
+      accountBar: element(hidden),
+      accountToggle: element(),
+      accountMenu: element(true),
+      accountGlyph: element(),
+      accountInitial: element(true),
+      accountIdentity: element(true),
+      accountAction: element(true),
+      accountSignOut: element(true),
+      accountProfileAction: element(true),
+      accountProfile: element(),
+      accountProfileEmail: element(),
+      accountStatus: element(),
     };
     await vm.runInNewContext(account, {
       URL,
-      document: { getElementById: (id) => elements[id] },
+      document: { getElementById: (id) => elements[id], addEventListener() {} },
       window: { location: { href: "http://localhost:8765/ui", assign: (path) => { navigated = path; } } },
       fetch: async (path, options) => {
         requested = [path, options.method];
@@ -38,14 +57,27 @@ test("account requests stay optional and an outage can be retried", async () => 
   assert.equal(requested, undefined);
   assert.equal(guest.accountAction.hidden, true);
   const accountBar = await loadAccount();
+  assert.equal(accountBar.accountMenu.hidden, true);
+  accountBar.accountToggle.listeners.click();
+  assert.equal(accountBar.accountToggle.attrs["aria-expanded"], "true");
   assert.equal(accountBar.accountAction.textContent, "Retry account");
   unavailable = false;
-  await accountBar.accountAction.click();
+  await accountBar.accountAction.listeners.click();
   assert.equal(accountBar.accountIdentity.textContent, "fan@example.com");
-  await accountBar.accountAction.click();
+  assert.equal(accountBar.accountInitial.textContent, "F");
+  assert.equal(accountBar.accountAction.hidden, true);
+  accountBar.accountProfileAction.listeners.click();
+  assert.equal(accountBar.accountMenu.hidden, true);
+  assert.equal(accountBar.accountProfile.open, true);
+  assert.equal(accountBar.accountProfileEmail.textContent, "fan@example.com");
+  accountBar.accountToggle.listeners.click();
+  await accountBar.accountSignOut.listeners.click();
   assert.deepEqual(requested, ["/api/account/logout", "POST"]);
   assert.equal(accountBar.accountIdentity.hidden, true);
-  await accountBar.accountAction.click();
+  assert.equal(accountBar.accountMenu.hidden, true);
+  assert.equal(accountBar.accountSignOut.hidden, true);
+  accountBar.accountToggle.listeners.click();
+  await accountBar.accountAction.listeners.click();
   assert.equal(navigated, "/api/account/login");
 });
 
