@@ -344,6 +344,9 @@ html.nhl #clearFilters,
 html.wvb #thrillGroup,
 html.wvb #confGroup,
 html.wvb #clearFilters,
+html.favorites-now #thrillGroup,
+html.favorites-now #confGroup,
+html.favorites-now #clearFilters,
 html.cfb #thrillGroup {
   display: none !important;
 }
@@ -1088,6 +1091,85 @@ html.future td.thrill {
 .live-now-card:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
+}
+
+.favorite-manager {
+  margin: 8px 0 14px;
+  font-size: 14px;
+}
+
+.favorite-manager summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.favorite-search-field {
+  display: grid;
+  gap: 4px;
+  max-width: 320px;
+  margin: 10px 0 6px;
+  font-weight: 600;
+}
+
+.favorite-search-field input {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+
+.favorite-group,
+.game-details-favorites:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.favorite-group {
+  margin: 8px 0;
+}
+
+.favorite-group h3 {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+}
+
+.game-details-favorites {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.favorite-button {
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.favorite-button[aria-pressed="true"] {
+  border-color: #c77b0b;
+  background: #fffbeb;
+  color: #78350f;
+}
+
+.favorite-status {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+}
+
+.favorite-status:empty {
+  display: none;
 }
 
 .live-now-card-header {

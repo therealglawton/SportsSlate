@@ -76,7 +76,7 @@ function restoreGameDetailsFocus(key) {
 function bindGameDetails(button, sport, date, game) {
   const eventId = String(game.event_id || "");
   const supportsDetails = GAME_DETAILS_SPORTS.has(sport)
-    || (sport === "mlb" && (isGamePregame(game) || game.status_state === "in"));
+    || (sport === "mlb" && (isGamePregame(game) || game.status_state === "in" || (state.sport === "favorites")));
   if (!supportsDetails || !date || !eventId) return false;
   const key = sport + ":" + eventId;
   button.dataset.gameDetailsKey = key;
@@ -569,6 +569,7 @@ function renderGameDetails(selection, status) {
   const final = game.status_name === "STATUS_FINAL" || (game.status_state === "post" && !game.status_name);
   const scheduled = isGamePregame(game);
   $("gameDetailsTitle").textContent = gameDetailsTitle(game);
+  if (typeof renderGameFavoriteButtons === "function") renderGameFavoriteButtons(selection);
   $("gameDetailsLeague").textContent = SPORT_LABELS[sport];
   const badge = $("gameDetailsState");
   badge.textContent = live ? "Live" : final ? "Final" : scheduled ? "Scheduled" : game.status_detail || "Game details";

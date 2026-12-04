@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 import app as scoreboard
 from routers.accounts import create_account_app
 from services.accounts import AccountStore
+from services.snapshots import Snapshot
 
 
 class AccountTests(unittest.TestCase):
@@ -43,6 +44,71 @@ class AccountTests(unittest.TestCase):
         response = self.client.get("/callback?code=code", follow_redirects=False)
         self.assertEqual(response.headers["location"], self.origin + "/ui?account=failed")
         self.assertNotIn(self.cookie, self.client.cookies)
+
+    def test_favorites_persist_between_sessions_and_are_scoped_to_the_account_and_sport(self):
+        college_team = {"sport": "cfb", "team_id": "130", "label": "Michigan Wolverines", "saved": True}
+        league = {"sport": "nhl", "saved": True}
+        origin = {"Origin": self.origin}
+        self.assertEqual(self.client.get("/favorites").status_code, 401)
+        self.assertEqual(self.client.put("/favorites", headers=origin, json=league).status_code, 401)
+
+        first_session = self.store.start_session("first-user", "first@example.com", None)
+        self.client.cookies.set(self.cookie, first_session)
+        self.assertEqual(self.client.put("/favorites", headers={"Origin": "https://other.test"}, json=league).status_code, 403)
+        for favorite in (college_team, college_team, {**college_team, "sport": "cbb"}, league):
+            self.assertEqual(self.client.put("/favorites", headers=origin, json=favorite).status_code, 200)
+
+        second_session = self.store.start_session("first-user", "first@example.com", None)
+        other_account = self.store.start_session("second-user", "second@example.com", None)
+        with (
+            TestClient(self.app, base_url=self.origin, cookies={self.cookie: second_session}) as other_browser,
+            TestClient(self.app, base_url=self.origin, cookies={self.cookie: other_account}) as different_user,
+        ):
+            stored = other_browser.get("/favorites")
+            self.assertEqual(stored.headers["cache-control"], "no-store")
+            self.assertEqual({(item["sport"], item["team_id"]) for item in stored.json()["favorites"]},
+                             {("cfb", "130"), ("cbb", "130"), ("nhl", "")})
+            self.assertEqual(different_user.get("/favorites").json(), {"favorites": []})
+            self.assertEqual(other_browser.put("/favorites", headers=origin, json={
+                **college_team, "saved": False,
+            }).status_code, 200)
+        remaining = self.client.get("/favorites").json()["favorites"]
+        self.assertEqual({item["sport"] for item in remaining}, {"cbb", "nhl"})
+
+    def test_favorites_scoreboard_takes_explicit_sports_and_needs_no_account(self):
+        with (
+            TestClient(scoreboard.app, base_url=self.origin) as client,
+            patch.object(scoreboard, "get_day_slate", return_value={"games": [{"id": "game"}]}) as slate,
+        ):
+            response = client.get("/api/scoreboard?date=2026-12-04&sport=nba&sport=nhl")
+            self.assertEqual(response.json()["games"], [{"id": "game"}])
+            self.assertEqual(slate.call_args.args[0], ["nba", "nhl"])
+            self.assertEqual(client.get("/api/scoreboard?date=2026-12-04").status_code, 422)
+
+    def test_team_search_distinguishes_school_programs_and_handles_a_feed_outage(self):
+        def directory(sport):
+            if sport == "nhl":
+                raise ValueError("sample upstream outage")
+            if sport not in ("cbb", "cfb", "wvb"):
+                return Snapshot([], 0)
+            return Snapshot([
+                {"sport": sport, "team_id": "130", "label": "Michigan Wolverines", "aliases": ["Michigan", "MICH"]},
+                {"sport": sport, "team_id": "127", "label": "Michigan State Spartans", "aliases": ["Michigan State", "MSU"]},
+            ], 0)
+
+        with (
+            TestClient(scoreboard.app, base_url=self.origin) as client,
+            patch("services.team_search.get_team_directory_snapshot", side_effect=directory),
+        ):
+            response = client.get("/api/teams/search", params={"q": "Michigan"})
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual({team["sport"] for team in result["teams"][:3]}, {"cbb", "cfb", "wvb"})
+            self.assertEqual({team["team_id"] for team in result["teams"][:3]}, {"130"})
+            self.assertEqual(result["unavailable_sports"], ["nhl"])
+            basketball = client.get("/api/teams/search", params={"q": "MICH basketball"}).json()
+            self.assertEqual({team["sport"] for team in basketball["teams"]}, {"cbb"})
+            self.assertEqual(client.get("/api/teams/search", params={"q": "M"}).status_code, 422)
 
     def test_database_outage_leaves_guest_scores_available(self):
         mounted = [route for route in scoreboard.app.router.routes if route.path != "/api/account"]

@@ -19,6 +19,13 @@ SCHEMA = (
         google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
         expires_at BIGINT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS sports_slate_favorites (
+        google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
+        sport TEXT NOT NULL,
+        team_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        PRIMARY KEY (google_sub, sport, team_id)
+    )""",
 )
 
 
@@ -90,3 +97,29 @@ class AccountStore:
             conn.execute(text("DELETE FROM sports_slate_sessions WHERE token_hash = :token"), {
                 "token": token_hash(token),
             })
+
+    def list_favorites(self, google_sub: str) -> list[dict]:
+        self._ensure_schema()
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT sport, team_id, label FROM sports_slate_favorites
+                WHERE google_sub = :sub
+                ORDER BY sport, label, team_id
+            """), {"sub": google_sub}).mappings()
+            return [dict(row) for row in rows]
+
+    def set_favorite(self, google_sub: str, sport: str, team_id: str, label: str, saved: bool):
+        self._ensure_schema()
+        fields = {"sub": google_sub, "sport": sport, "team_id": team_id, "label": label}
+        with self.engine.begin() as conn:
+            if saved:
+                conn.execute(text("""
+                    INSERT INTO sports_slate_favorites (google_sub, sport, team_id, label)
+                    VALUES (:sub, :sport, :team_id, :label)
+                    ON CONFLICT (google_sub, sport, team_id) DO UPDATE SET label = excluded.label
+                """), fields)
+            else:
+                conn.execute(text("""
+                    DELETE FROM sports_slate_favorites
+                    WHERE google_sub = :sub AND sport = :sport AND team_id = :team_id
+                """), fields)

@@ -6,6 +6,7 @@ const { test } = require("node:test");
 const ui = fs.readFileSync("static/js/ui.js", "utf8").replace(/\nboot\(\);\s*$/, "");
 const gameDetails = fs.readFileSync("static/js/game_details.js", "utf8");
 const account = fs.readFileSync("static/js/account.js", "utf8");
+const favorites = fs.readFileSync("static/js/favorites.js", "utf8");
 
 test("account requests stay optional and an outage can be retried", async () => {
   const session = { user: { email: "fan@example.com" } };
@@ -57,9 +58,50 @@ function loadUi() {
       documentElement: { classList: { toggle() {} } },
     },
   });
-  vm.runInContext(gameDetails + "\n" + ui, context);
+  vm.runInContext(favorites + "\n" + gameDetails + "\n" + ui, context);
   return context;
 }
+
+test("favorites match either team within its sport and follow leagues independently of hidden tabs", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      state.sport = "favorites";
+      state.visibleSports = ["nba"];
+      favoriteState.items = new Map([["cbb:130", {sport:"cbb",team_id:"130"}], ["nhl:", {sport:"nhl",team_id:""}]]);
+      const checks = [
+        {sport:"cbb",away_team_id:"130"},
+        {sport:"cbb",home_team_id:"130"},
+        {sport:"cfb",away_team_id:"130"},
+        {sport:"nhl"},
+        {sport:"nba"},
+      ].map((game) => gameMatchesFavorites(game, favoriteState.items));
+      let url;
+      todayIsoLocal = () => "2025-11-15";
+      clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderLiveSlate = () => {};
+      fetchScoreData = async (requested) => { url = requested; return { games: [] }; };
+      await loadGames();
+      return JSON.stringify({ checks, url });
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {
+    checks: [true, true, false, true, false],
+    url: "/api/scoreboard?date=2025-11-15&sport=cbb&sport=nhl",
+  });
+});
+
+test("favorites league search matches league names, common abbreviations, and partial words", () => {
+  const context = loadUi();
+  const checks = vm.runInContext(`
+    JSON.stringify([
+      favoriteLeagueMatches("nhl", favoriteSearchWords("National Hockey")),
+      favoriteLeagueMatches("wvb", favoriteSearchWords("women’s volley")),
+      favoriteLeagueMatches("cbb", favoriteSearchWords("CBB")),
+      favoriteLeagueMatches("cfb", favoriteSearchWords("basketball")),
+    ])
+  `, context);
+  assert.deepEqual(JSON.parse(checks), [true, true, true, false]);
+});
 
 test("basketball filters leave football games visible and survive switching sports", () => {
   const context = loadUi();

@@ -16,7 +16,8 @@ from services.build import build_games_for_date
 from services.game_details import GameSport, get_game_details
 from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
 from services.pga_espn import get_pga_leaderboard
-from services.slate import SPORTS, Sport, get_live_slate
+from services.slate import SPORTS, Sport, get_day_slate, get_live_slate
+from services.team_search import search_teams
 from services.torvik import get_team_comparison
 
 app = FastAPI()
@@ -75,7 +76,7 @@ def ui():
     
     # Replace JS src (handles existing ?v=XX)
     html_content = re.sub(
-        r'src="/static/js/(ui|game_details|account)\.js(\?v=[^"]*)?',
+        r'src="/static/js/(ui|game_details|account|favorites)\.js(\?v=[^"]*)?',
         lambda match: f'src="/static/js/{match[1]}.js?v={APP_VERSION}',
         html_content
     )
@@ -163,6 +164,15 @@ def games(
 def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(default=None), major_only: bool = False):
     return get_live_slate(sport or list(SPORTS), date or datetime.now(TZ).date(), major_only=major_only)
 
+
+@app.get("/api/scoreboard")
+def day_slate(date: Date, sport: list[Sport] = Query(min_length=1, max_length=len(SPORTS))):
+    return get_day_slate(sport, date)
+
+
+@app.get("/api/teams/search")
+def team_search(q: str = Query(min_length=2, max_length=80)):
+    return search_teams(q)
 
 @app.get("/api/game-details/{sport}/{event_id}")
 def game_details(sport: GameSport, date: Date, event_id: str = PathParam(pattern=r"^[0-9]{1,20}$")):

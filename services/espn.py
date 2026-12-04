@@ -15,6 +15,11 @@ ESPN_SCOREBOARD_URLS = {
     "cfb": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard",
     "nfl": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
 }
+ESPN_TEAMS_URLS = {
+    sport: url.removesuffix("/scoreboard") + "/teams"
+    for sport, url in ESPN_SCOREBOARD_URLS.items()
+}
+ESPN_TEAMS_URLS["mlb"] = "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/teams"
 VOLLEYBALL_GROUPS_URL = (
     "https://sports.core.api.espn.com/v2/sports/volleyball/leagues/womens-college-volleyball"
     "/seasons/{season}/types/2/groups/{group_id}/teams"
@@ -57,6 +62,31 @@ def get_scoreboard_snapshot(date_espn: str, sport: str = "cbb") -> Snapshot:
         ttl,
         max_stale=max(900, ttl * 4),
     )
+
+
+def get_team_directory_snapshot(sport: str) -> Snapshot:
+    def fetch() -> list[dict]:
+        response = requests.get(ESPN_TEAMS_URLS[sport], params={"limit": 1000}, timeout=5)
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload["sports"][0]["leagues"][0]["teams"]
+        teams = {}
+        for row in rows:
+            team = row["team"]
+            team_id = str(team.get("id", ""))
+            label = team.get("displayName") or team.get("shortDisplayName")
+            if not re.fullmatch(r"[0-9]{1,20}", team_id) or not isinstance(label, str) or team.get("isActive") is False:
+                continue
+            teams[team_id] = {
+                "sport": sport, "team_id": team_id, "label": label[:120],
+                "aliases": [team.get(key) for key in ("shortDisplayName", "location", "name", "abbreviation")],
+            }
+        if not teams:
+            raise ValueError("ESPN returned an empty team directory")
+        return list(teams.values())
+
+    return snapshots.get(("team-directory", sport), fetch, 86400, max_stale=604800)
+
 
 def get_volleyball_conference_teams(season: int, group_id: str) -> frozenset[str]:
     def fetch() -> frozenset[str]:

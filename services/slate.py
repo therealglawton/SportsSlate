@@ -145,6 +145,20 @@ def _load(sports: list[Sport], date_key: str, selected_date: date) -> tuple[list
     return cards, stale, unavailable
 
 
+def get_day_slate(sports: list[Sport], selected_date: date) -> dict:
+    sports = list(dict.fromkeys(sports))
+    cards, stale, unavailable = _load(sports, selected_date.strftime("%Y%m%d"), selected_date)
+    if len(unavailable) == len(sports):
+        raise HTTPException(status_code=502, detail="Scores are temporarily unavailable.")
+    order = {"in": 0, "pre": 1, "post": 2}
+    cards.sort(key=lambda card: (order.get(card["state"], 3), card["start"] or ""))
+    return {
+        "games": cards,
+        "stale_sports": [sport for sport in sports if sport in stale],
+        "unavailable_sports": [sport for sport in sports if sport in unavailable],
+    }
+
+
 def _live_probability(card: dict) -> dict | None:
     sport = card["sport"]
     event_id = str(card["id"])

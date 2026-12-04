@@ -32,6 +32,7 @@
     <div class="sports-nav">
       <div class="tabs" role="tablist" aria-label="Sport tabs">
         <button id="tabLive" class="tab active" type="button" role="tab" aria-selected="true">Live Now</button>
+        <button id="tabFavorites" class="tab" type="button" role="tab" aria-selected="false" hidden>Favorites</button>
         <button id="tabMlb" class="tab" type="button" role="tab" aria-selected="false">MLB</button>
         <button id="tabNfl" class="tab" type="button" role="tab" aria-selected="false">NFL</button>
         <button id="tabCfb" class="tab" type="button" role="tab" aria-selected="false">CFB</button>
@@ -129,6 +130,21 @@
       </label>
     </div>
 
+    <details id="favoriteManager" class="favorite-manager" hidden>
+      <summary>Manage favorites</summary>
+      <label class="favorite-search-field" for="favoriteSearch">
+        Search teams and leagues
+        <input id="favoriteSearch" type="search" maxlength="80" autocomplete="off" placeholder="e.g. Detroit Lions or NHL">
+      </label>
+      <div id="favoriteManagerItems">
+        <div id="favoriteLeagueResults"></div>
+        <div id="favoriteTeamResults"></div>
+      </div>
+      <p id="favoriteSearchStatus" class="favorite-status muted" role="status"></p>
+      <button id="retryFavorites" class="secondary" type="button" hidden>Retry favorites</button>
+      <p id="favoriteManagerStatus" class="favorite-status muted" role="status"></p>
+    </details>
+
     <!-- PGA Leaderboard Section (hidden by default) -->
     <div id="pgaSection" style="display:none;">
       <div class="row pga-meta" aria-live="polite">
@@ -176,6 +192,11 @@
         </div>
         <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
       </header>
+      <div id="gameDetailsFavorites" class="game-details-favorites" role="group" aria-label="Favorite teams" hidden>
+        <button id="favoriteAwayTeam" class="favorite-button" type="button" hidden></button>
+        <button id="favoriteHomeTeam" class="favorite-button" type="button" hidden></button>
+        <p id="gameDetailsFavoriteStatus" class="favorite-status muted" role="status"></p>
+      </div>
       <div id="gameDetailsScore" class="game-details-score" role="group" aria-label="Score">
         <div id="gameDetailsPeriods" class="game-details-periods"></div>
       </div>
@@ -241,6 +262,7 @@
   </div>
 
   <script src="/static/js/pga_dev.js?v=29"></script>
+  <script src="/static/js/favorites.js"></script>
   <script src="/static/js/game_details.js"></script>
   <script src="/static/js/ui.js?v=29"></script>
   <script src="/static/js/account.js" defer></script>

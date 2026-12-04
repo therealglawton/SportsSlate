@@ -109,11 +109,12 @@ function getPersistedVisibleSports() {
 }
 
 function renderSportTabs() {
-  for (const [sport, id] of Object.entries({ live: "tabLive", ...SPORT_TABS })) {
+  for (const [sport, id] of Object.entries({ live: "tabLive", favorites: "tabFavorites", ...SPORT_TABS })) {
     const tab = $(id);
     if (!tab) continue;
     const active = state.sport === sport;
-    tab.hidden = sport !== "live" && !state.visibleSports.includes(sport);
+    tab.hidden = sport === "favorites" ? !favoriteState.account
+      : sport !== "live" && !active && !state.visibleSports.includes(sport);
     tab.classList.toggle("active", active);
     tab.setAttribute("aria-selected", String(active));
     if (active && window.matchMedia?.("(max-width: 640px)").matches) {
@@ -122,12 +123,14 @@ function renderSportTabs() {
   }
 }
 
-function setSport(sport, date = "") {
-  if (sport !== "live" && !state.visibleSports.includes(sport)) sport = state.visibleSports[0];
+function setSport(sport, date = "", { allowHidden = false } = {}) {
+  if (sport === "favorites" && !favoriteState.account) sport = "live";
+  if (sport !== "live" && sport !== "favorites" && !allowHidden && !state.visibleSports.includes(sport)) sport = state.visibleSports[0];
   state.sport = sport;
   state.pgaDate = sport === "pga" ? date : "";
-  persistSport(sport);
+  if (sport !== "favorites") persistSport(sport);
   document.documentElement.classList.toggle("live-now", sport === "live");
+  document.documentElement.classList.toggle("favorites-now", sport === "favorites");
   for (const availableSport of ALL_SPORTS) {
     document.documentElement.classList.toggle(availableSport, availableSport === sport);
   }
@@ -136,6 +139,9 @@ function setSport(sport, date = "") {
   if (heading && sport !== "live") heading.hidden = true;
   const majorFilter = $("liveMajorFilter");
   if (majorFilter) majorFilter.hidden = sport !== "live";
+  const favoriteManager = $("favoriteManager");
+  if (favoriteManager) favoriteManager.hidden = sport !== "favorites";
+  if (sport === "favorites" && favoriteState.loadFailed && favoriteManager) favoriteManager.open = true;
 
   const isCbb = sport === "cbb";
   const isPga = sport === "pga";
@@ -181,6 +187,9 @@ function setSport(sport, date = "") {
 
 function wireTabs() {
   $("tabLive")?.addEventListener("click", () => setSport("live"));
+  $("tabFavorites")?.addEventListener("click", () => setSport("favorites"));
+  $("retryFavorites")?.addEventListener("click", loadAccountFavorites);
+  wireFavoriteSearch();
   const majorFilter = $("liveMajorOnly");
   if (majorFilter) {
     try {
@@ -243,7 +252,7 @@ function wireSportPicker() {
     if (state.sport === "live") {
       renderSportTabs();
       loadGames();
-    } else if (visibleSports.includes(state.sport)) {
+    } else if (state.sport === "favorites" || visibleSports.includes(state.sport)) {
       renderSportTabs();
     } else {
       setSport(visibleSports[0]);
@@ -2039,19 +2048,28 @@ function renderLiveSlate(data) {
   board.replaceChildren();
   const live = data.live || [];
   const upcoming = data.upcoming || [];
-  const cards = live.length ? live : upcoming;
+  const isFavorites = state.sport === "favorites";
+  const cards = isFavorites ? data.games.filter((game) => gameMatchesFavorites(game, favoriteState.items || new Map()))
+    : live.length ? live : upcoming;
 
   const heading = $("liveSlateHeading");
   if (heading) {
-    heading.hidden = false;
+    heading.hidden = isFavorites;
     heading.textContent = live.length ? "In progress" : "Coming up";
   }
   if (cards.length === 0) {
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = data.unavailable_sports?.length
-      ? "No games found in the scoreboards currently available."
-      : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
+    if (isFavorites) {
+      empty.textContent = favoriteState.loadFailed && !favoriteState.items ? "Use Manage favorites to retry."
+        : !favoriteState.items ? "Loading favorites…"
+        : !favoriteState.items.size ? "Search for teams and leagues in Manage favorites."
+        : data.unavailable_sports?.length ? "No favorites found in the scoreboards currently available."
+        : "None of your favorites play on this date.";
+    } else {
+      empty.textContent = data.unavailable_sports?.length ? "No games found in the scoreboards currently available."
+        : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
+    }
     board.appendChild(empty);
   }
 
@@ -2059,16 +2077,18 @@ function renderLiveSlate(data) {
     weekday: "short", hour: "numeric", minute: "2-digit",
   });
   for (const game of cards) {
+    const inProgress = game.state === "in";
+    const finished = game.state === "post";
     const card = document.createElement("button");
     card.type = "button";
-    card.className = "game-card live-now-card " + (live.length ? "live" : "upcoming");
+    card.className = "game-card live-now-card " + (inProgress ? "live" : finished ? "final" : "upcoming");
     const detailsGame = {
       ...game, event_id: game.id, status_state: game.state, status_detail: game.detail, start_utc: game.start,
     };
     const opensDetails = bindGameDetails(card, game.sport, game.date, detailsGame);
     if (!opensDetails) {
       card.addEventListener("click", () => {
-        setSport(game.sport, game.sport === "pga" && live.length ? "" : game.date);
+        setSport(game.sport, game.sport === "pga" && inProgress ? "" : game.date, { allowHidden: isFavorites });
       });
     }
 
@@ -2078,7 +2098,8 @@ function renderLiveSlate(data) {
     league.className = "live-now-league";
     league.textContent = SPORT_LABELS[game.sport];
     const context = document.createElement("span");
-    context.textContent = live.length ? (game.detail || "Live") : kickoffFormat.format(new Date(game.start));
+    context.textContent = inProgress || finished ? (game.detail || (finished ? "Final" : "Live"))
+      : game.start ? kickoffFormat.format(new Date(game.start)) : "Time TBD";
     header.append(league, context);
 
     const title = document.createElement("strong");
@@ -2088,7 +2109,7 @@ function renderLiveSlate(data) {
       : game.title;
     card.append(header, title);
     if (game.pga_leaders?.length) card.appendChild(buildLivePgaLeaders(game.pga_leaders));
-    if (live.length && game.away_score != null && game.home_score != null) {
+    if ((inProgress || finished) && game.away_score != null && game.home_score != null) {
       const score = document.createElement("strong");
       score.className = "live-now-score";
       score.textContent = game.away_score + "–" + game.home_score;
@@ -2124,11 +2145,13 @@ async function loadGames(yyyymmdd = null, silent = false) {
   const sport = state.sport;
   const today = todayIsoLocal();
   const picker = $("datePicker");
-  const isSportSchedule = sport !== "live" && sport !== "pga";
+  const isFavorites = sport === "favorites";
+  const isSportSchedule = sport !== "live" && sport !== "pga" && !isFavorites;
   let date = today;
   let url;
   let timeout;
   let idleMode = "idle";
+  let favoriteSports = [];
 
   if (sport === "live") {
     const query = new URLSearchParams({ date: today });
@@ -2149,10 +2172,17 @@ async function loadGames(yyyymmdd = null, silent = false) {
       if (picker) picker.value = date;
       persistDate(date);
     }
-    const query = new URLSearchParams(sport === "mlb"
-      ? { date: espnDate }
-      : { date_espn: espnDate, date_kp: date, sport });
-    url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
+    if (isFavorites) {
+      favoriteSports = [...new Set([...(favoriteState.items?.values() || [])].map((item) => item.sport))];
+      const query = new URLSearchParams({ date });
+      for (const selected of favoriteSports) query.append("sport", selected);
+      url = "/api/scoreboard?" + query.toString();
+    } else {
+      const query = new URLSearchParams(sport === "mlb"
+        ? { date: espnDate }
+        : { date_espn: espnDate, date_kp: date, sport });
+      url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
+    }
     if (date !== today) idleMode = "off";
   }
 
@@ -2176,7 +2206,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
   const request = ++state.latestRequest;
   state.loading = true;
   try {
-    const data = await fetchScoreData(url, timeout);
+    const data = isFavorites && !favoriteSports.length ? { games: [] } : await fetchScoreData(url, timeout);
     if (request !== state.latestRequest) return;
     clearError();
 
@@ -2191,6 +2221,12 @@ async function loadGames(yyyymmdd = null, silent = false) {
       renderLiveSlate(data);
       if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
+    } else if (isFavorites) {
+      renderLiveSlate(data);
+      const liveFavorites = data.games.filter((game) => game.state === "in" && gameMatchesFavorites(game, favoriteState.items));
+      if (!favoriteSports.length) pollMode = "off";
+      else if (idleMode !== "off" && liveFavorites.some((game) => game.sport !== "pga")) pollMode = "live";
+      else if (idleMode !== "off" && liveFavorites.length) pollMode = "golf";
     } else if (sport === "pga") {
       renderPgaLeaderboard(data);
       if (idleMode !== "off" && data.event?.status?.state === "in") pollMode = "golf";
@@ -2211,7 +2247,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
 
     const status = [];
     if (data.snapshot?.stale) status.push("Scores may be out of date. Showing the last available scores.");
-    if (sport === "live") status.push(slateStatus(data));
+    if (sport === "live" || isFavorites) status.push(slateStatus(data));
     if (sport === "cbb" && data.warning) status.push(data.warning);
     setScoreStatus(status.filter(Boolean).join(" "));
     state.hasData = true;

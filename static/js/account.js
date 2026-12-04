@@ -24,6 +24,7 @@
     identity.hidden = !user;
     identity.textContent = user ? user.email : "";
     button.textContent = user ? "Sign out" : "Sign in with Google";
+    if (typeof setFavoritesAccount === "function") setFavoritesAccount(user);
   }
 
   async function loadSession() {

@@ -8,15 +8,24 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from httpx import HTTPError
 from joserfc.errors import JoseError
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
 from services.accounts import AccountStore, SESSION_LIFETIME
+from services.slate import Sport
 
 
 logger = logging.getLogger(__name__)
 PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 GOOGLE_DISCOVERY = "https://accounts.google.com/.well-known/openid-configuration"
+
+
+class FavoriteChange(BaseModel):
+    sport: Sport
+    team_id: str = Field(default="", pattern=r"^(?:[0-9]{1,20})?$")
+    label: str = Field(default="", max_length=120)
+    saved: bool
 
 
 def create_account_app(
@@ -38,6 +47,24 @@ def create_account_app(
 
     def back_to_scores(status: str = "") -> RedirectResponse:
         return RedirectResponse(origin + "/ui" + (f"?account={status}" if status else ""), 303, PRIVATE_HEADERS)
+
+    def check_origin(request: Request):
+        if request.headers.get("origin") != origin:
+            raise HTTPException(403, "Invalid origin", headers=PRIVATE_HEADERS)
+
+    def read_account(request: Request):
+        token = request.cookies.get(session_cookie)
+        try:
+            return store.current_account(token) if token else None
+        except SQLAlchemyError as exc:
+            logger.warning("Could not load account session (%s)", type(exc).__name__)
+            raise HTTPException(503, "Accounts are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+
+    def require_account(request: Request):
+        account = read_account(request)
+        if account is None:
+            raise HTTPException(401, "Sign in to manage favorites", headers=PRIVATE_HEADERS)
+        return account["google_sub"]
 
     @account_app.get("/login")
     async def login(request: Request):
@@ -71,18 +98,37 @@ def create_account_app(
 
     @account_app.get("/session")
     def session(request: Request):
-        token = request.cookies.get(session_cookie)
-        try:
-            account = store.current_account(token) if token else None
-        except SQLAlchemyError as exc:
-            logger.warning("Could not load account session (%s)", type(exc).__name__)
-            raise HTTPException(503, "Accounts are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        account = read_account(request)
         return JSONResponse({"user": {"email": account["email"]} if account else None}, headers=PRIVATE_HEADERS)
+
+    @account_app.get("/favorites")
+    def favorites(request: Request):
+        google_sub = require_account(request)
+        try:
+            items = store.list_favorites(google_sub)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not load favorites (%s)", type(exc).__name__)
+            raise HTTPException(503, "Favorites are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        return JSONResponse({"favorites": items}, headers=PRIVATE_HEADERS)
+
+    @account_app.put("/favorites")
+    def change_favorite(request: Request, change: FavoriteChange):
+        check_origin(request)
+        google_sub = require_account(request)
+        label = change.label.strip() if change.team_id else ""
+        if change.saved and change.team_id and (not label or change.sport == "pga"):
+            raise HTTPException(422, "A supported team name is required", headers=PRIVATE_HEADERS)
+        try:
+            store.set_favorite(google_sub, change.sport, change.team_id, label, change.saved)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not save favorite (%s)", type(exc).__name__)
+            raise HTTPException(503, "Could not save your favorite", headers=PRIVATE_HEADERS) from exc
+        return JSONResponse({"sport": change.sport, "team_id": change.team_id, "label": label,
+                             "saved": change.saved}, headers=PRIVATE_HEADERS)
 
     @account_app.post("/logout")
     def logout(request: Request):
-        if request.headers.get("origin") != origin:
-            raise HTTPException(403, "Invalid origin", headers=PRIVATE_HEADERS)
+        check_origin(request)
         try:
             if token := request.cookies.get(session_cookie):
                 store.end_session(token)
