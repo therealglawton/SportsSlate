@@ -8,6 +8,26 @@ const gameDetails = fs.readFileSync("static/js/game_details.js", "utf8");
 const account = fs.readFileSync("static/js/account.js", "utf8");
 const favorites = fs.readFileSync("static/js/favorites.js", "utf8");
 
+test("viewport zoom stays available in browser tabs and is disabled in installed apps", () => {
+  const pwa = fs.readFileSync("static/js/pwa.js", "utf8");
+  const original = "width=device-width,initial-scale=1,viewport-fit=cover";
+  const locked = original + ",maximum-scale=1,user-scalable=no";
+
+  function viewportContent(matches, standalone) {
+    const viewport = { content: original };
+    vm.runInNewContext(pwa, {
+      window: { matchMedia: (query) => ({ matches: query === "(display-mode: standalone)" && matches }) },
+      navigator: { standalone },
+      document: { querySelector: (selector) => selector === 'meta[name="viewport"]' ? viewport : null },
+    });
+    return viewport.content;
+  }
+
+  assert.equal(viewportContent(false, false), original);
+  assert.equal(viewportContent(true, false), locked);
+  assert.equal(viewportContent(false, true), locked);
+});
+
 test("account requests stay optional and an outage can be retried", async () => {
   const session = { user: { email: "fan@example.com" } };
   let unavailable = true;

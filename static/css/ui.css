@@ -2385,6 +2385,10 @@ html.future .future-cbb-card .meta-row .network {
 }
 
 @media (display-mode: standalone) {
+  :where(*) {
+    touch-action: pan-x pan-y;
+  }
+
   .container {
     padding-top: max(14px, env(safe-area-inset-top));
   }

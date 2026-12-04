@@ -1,5 +1,5 @@
 const OFFLINE_CACHE_PREFIX = "sportsslate-offline-";
-const OFFLINE_CACHE = `${OFFLINE_CACHE_PREFIX}1`;
+const OFFLINE_CACHE = `${OFFLINE_CACHE_PREFIX}2`;
 const OFFLINE_PAGE = "/static/offline.html";
 
 self.addEventListener("install", (event) => {
