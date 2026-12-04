@@ -45,6 +45,17 @@ def favicon():
 def root():
     return RedirectResponse(url="/ui")
 
+
+@app.get("/privacy", response_class=FileResponse, include_in_schema=False)
+def privacy_policy():
+    return FileResponse(Path(__file__).with_name("privacy.html"), media_type="text/html")
+
+
+@app.get("/terms", response_class=FileResponse, include_in_schema=False)
+def terms_of_service():
+    return FileResponse(Path(__file__).with_name("terms.html"), media_type="text/html")
+
+
 # UI file
 UI_PATH = Path(__file__).with_name("ui.html")
 UI_PGA_DEV_PATH = Path(__file__).with_name("ui_pga_dev.html")

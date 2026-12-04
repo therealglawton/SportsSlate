@@ -29,6 +29,39 @@ body {
   padding: 22px 18px 28px;
 }
 
+.site-footer {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 14px;
+}
+
+.policy-page {
+  max-width: 720px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.policy-page h1 {
+  margin-bottom: 4px;
+  line-height: 1.15;
+}
+
+.policy-page h2 {
+  margin: 24px 0 6px;
+  font-size: 1.2rem;
+}
+
+.policy-page p {
+  margin: 0 0 12px;
+}
+
 /* =====================================================
    HEADER
    ===================================================== */
