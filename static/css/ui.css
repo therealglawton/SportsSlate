@@ -351,6 +351,12 @@ html.cfb #thrillGroup {
   display: none !important;
 }
 
+#cfbDivision {
+  height: 32px;
+  padding: 4px 8px;
+  border-radius: 10px;
+}
+
 .date-navigation {
   display: inline-flex;
   flex: none;
@@ -2086,6 +2092,10 @@ html.future .future-cbb-card .meta-row .network {
   #controlsInline {
     flex-wrap: nowrap !important;
     gap: 6px !important;
+  }
+
+  html.cfb #controlsInline {
+    flex-wrap: wrap !important;
   }
 
   #confGroup {

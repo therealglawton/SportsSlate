@@ -49,7 +49,7 @@ const state = {
 
   filters: {
     cbb: { minThrill: 0, confChoice: "" },
-    cfb: { confChoice: "" },
+    cfb: { confChoice: "", division: "fbs" },
   },
 
   timers: {
@@ -178,6 +178,13 @@ function setSport(sport, date = "", { allowHidden = false } = {}) {
 
   const confFilterEl = $("confFilter");
   if (confFilterEl) confFilterEl.disabled = !(sport === "cbb" || sport === "cfb");
+
+  const cfbDivision = $("cfbDivision");
+  if (sport === "cfb") state.filters.cfb.division = "fbs";
+  if (cfbDivision) {
+    cfbDivision.hidden = sport !== "cfb";
+    cfbDivision.value = state.filters.cfb.division;
+  }
 
   const clearFiltersEl = $("clearFilters");
   if (clearFiltersEl) clearFiltersEl.disabled = !(sport === "cbb" || sport === "cfb");
@@ -1933,6 +1940,11 @@ function wireSorting() {
 }
 
 function wireFilters() {
+  $("cfbDivision")?.addEventListener("change", (event) => {
+    state.filters.cfb.division = event.target.value;
+    loadGames();
+  });
+
   $("minThrill")?.addEventListener("change", (e) => {
     state.filters.cbb.minThrill = Number(e.target.value) || 0;
     applySortAndRender();
@@ -1957,6 +1969,13 @@ function wireFilters() {
     filters.confChoice = "";
 
     if ($("confFilter")) $("confFilter").value = "";
+
+    if (state.sport === "cfb" && filters.division !== "fbs") {
+      filters.division = "fbs";
+      if ($("cfbDivision")) $("cfbDivision").value = "fbs";
+      loadGames();
+      return;
+    }
 
     applySortAndRender();
   });
@@ -2181,6 +2200,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
       const query = new URLSearchParams(sport === "mlb"
         ? { date: espnDate }
         : { date_espn: espnDate, date_kp: date, sport });
+      if (sport === "cfb" && state.filters.cfb.division === "fbs") query.set("fbs_only", "true");
       url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
     }
     if (date !== today) idleMode = "off";

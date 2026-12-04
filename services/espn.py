@@ -32,15 +32,15 @@ NCAA_VOLLEYBALL_TOURNAMENT = re.compile(
 def _scoreboard_url_for_sport(sport: str) -> str:
     return ESPN_SCOREBOARD_URLS.get(sport, ESPN_SCOREBOARD_URLS["cbb"])
 
-def fetch_scoreboard(date_espn: str, sport: str = "cbb") -> dict:
+def fetch_scoreboard(date_espn: str, sport: str = "cbb", *, fbs_only: bool = False) -> dict:
     url = _scoreboard_url_for_sport(sport)
     params = {"dates": date_espn, "limit": 500}
     if sport == "cbb":
         # ESPN group 50 is Men\'s D-I basketball; keep this for CBB only.
         params["groups"] = 50
     elif sport == "cfb":
-        # The default football feed is FBS. Group 99 also includes FCS, D-II and D-III.
-        params["groups"] = 99
+        # Group 80 is FBS. Group 99 also includes FCS, D-II and D-III.
+        params["groups"] = 80 if fbs_only else 99
     try:
         r = requests.get(url, params=params, timeout=8)
     except Exception as e:
@@ -57,11 +57,13 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb") -> dict:
         raise HTTPException(status_code=502, detail="ESPN returned an invalid scoreboard.") from exc
 
 
-def get_scoreboard_snapshot(date_espn: str, sport: str = "cbb") -> Snapshot:
+def get_scoreboard_snapshot(date_espn: str, sport: str = "cbb", *, fbs_only: bool = False) -> Snapshot:
     ttl = scoreboard_ttl(date_espn)
+    options = {"fbs_only": True} if sport == "cfb" and fbs_only else {}
+    key = ("scoreboard", sport, date_espn)
     return snapshots.get(
-        ("scoreboard", sport, date_espn),
-        lambda: fetch_scoreboard(date_espn, sport),
+        (*key, "fbs") if options else key,
+        lambda: fetch_scoreboard(date_espn, sport, **options),
         ttl,
         max_stale=max(900, ttl * 4),
     )

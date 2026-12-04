@@ -103,6 +103,29 @@ test("favorites league search matches league names, common abbreviations, and pa
   assert.deepEqual(JSON.parse(checks), [true, true, true, false]);
 });
 
+test("reopening college football restores FBS while other views remain unfiltered", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      const urls = [];
+      todayIsoLocal = () => "2025-11-15";
+      clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = () => {};
+      buildConferenceOptions = applySortAndRender = renderLiveSlate = () => {};
+      fetchScoreData = async (url) => {
+        urls.push(url);
+        return { games: [], live: [] };
+      };
+      setSport("cfb");
+      state.filters.cfb.division = "all";
+      await loadGames();
+      setSport("live");
+      setSport("cfb");
+      return JSON.stringify(urls.map((url) => new URLSearchParams(url.split("?")[1]).get("fbs_only")));
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), ["true", null, null, "true"]);
+});
+
 test("basketball filters leave football games visible and survive switching sports", () => {
   const context = loadUi();
   const counts = vm.runInContext(String.raw`

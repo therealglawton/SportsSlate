@@ -159,6 +159,27 @@ class ScoreboardTests(unittest.TestCase):
         self.assertIsNone(overlay["plays"])
         self.assertIsNone(overlay["box_score"])
 
+    def test_college_football_fbs_and_all_divisions_use_separate_snapshots(self):
+        fbs_game = game("fbs-game", "pre")
+        lower_game = game("lower-game", "pre")
+
+        def response_for_group(_url, *, params, timeout):
+            response = Mock(status_code=200)
+            response.json.return_value = {"events": [fbs_game] if params["groups"] == 80 else [fbs_game, lower_game]}
+            return response
+
+        with (
+            patch.object(espn, "snapshots", SnapshotCache()),
+            patch.object(espn.requests, "get", side_effect=response_for_group) as get,
+        ):
+            fbs = build.build_games_for_date("20251115", "2025-11-15", "cfb", fbs_only=True)
+            all_divisions = build.build_games_for_date("20251115", "2025-11-15", "cfb")
+            favorites = slate.get_day_slate(["cfb"], date(2025, 11, 15))
+        self.assertEqual([g["event_id"] for g in fbs["games"]], ["fbs-game"])
+        self.assertEqual([g["event_id"] for g in all_divisions["games"]], ["fbs-game", "lower-game"])
+        self.assertEqual({g["id"] for g in favorites["games"]}, {"fbs-game", "lower-game"})
+        self.assertEqual([request.kwargs["params"]["groups"] for request in get.call_args_list], [80, 99])
+
     def test_kickoffs_keep_future_mode(self):
         snapshot = Snapshot({"events": [game("scheduled", "pre")]}, 123)
         with patch.object(build, "get_scoreboard_snapshot", return_value=snapshot):

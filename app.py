@@ -154,10 +154,11 @@ def games(
     date_espn: str | None = Query(default=None),
     date_kp: str | None = Query(default=None),
     sport: str | None = Query(default="cbb"),
+    fbs_only: bool = False,
 ):
     date_espn = date_espn or today_yyyymmdd_eastern()
     date_kp = date_kp or date_espn
-    return build_games_for_date(date_espn, date_kp, sport.lower() if sport else "cbb")
+    return build_games_for_date(date_espn, date_kp, sport.lower() if sport else "cbb", fbs_only=fbs_only)
 
 
 @app.get("/api/live")
