@@ -15,13 +15,13 @@ from services.pga_espn import get_pga_live_leaders, get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
 
-Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga", "wvb"]
-SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "nhl", "pga", "wvb")
+Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "nhl", "mch", "pga", "wvb"]
+SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "nhl", "mch", "pga", "wvb")
 UPCOMING_LIMIT = 6
 LOOKAHEAD_DAYS = 7
-LATE_PERIOD = {"nfl": 3, "cfb": 3, "cbb": 2, "nba": 3, "nhl": 3, "mlb": 6}
-REGULATION_PERIODS = {"nfl": 4, "cfb": 4, "cbb": 2, "nba": 4, "nhl": 3}
-CLOSE_MARGIN = {"nfl": 8, "cfb": 8, "cbb": 3, "nba": 3, "nhl": 1}
+LATE_PERIOD = {"nfl": 3, "cfb": 3, "cbb": 2, "nba": 3, "nhl": 3, "mch": 3, "mlb": 6}
+REGULATION_PERIODS = {"nfl": 4, "cfb": 4, "cbb": 2, "nba": 4, "nhl": 3, "mch": 3}
+CLOSE_MARGIN = {"nfl": 8, "cfb": 8, "cbb": 3, "nba": 3, "nhl": 1, "mch": 1}
 # ESPN uses different conference IDs for basketball and football.
 MAJOR_CONFERENCES = {
     "cbb": {"2", "4", "7", "8", "23"},  # ACC, Big East, Big Ten, Big 12, SEC
@@ -77,7 +77,7 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             if status.get("state") == "in":
                 cards[-1]["pga_leaders"] = get_pga_live_leaders(comp, competition_status)
     else:
-        for game in parse_games(raw, volleyball=sport == "wvb"):
+        for game in parse_games(raw, volleyball=sport == "wvb", college_hockey=sport == "mch"):
             if not game["away"] or not game["home"]:
                 continue
             cards.append({
@@ -107,8 +107,10 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             })
             if "pregame_odds" in game:
                 cards[-1]["pregame_odds"] = game["pregame_odds"]
-            if sport == "cfb" and game.get("match_round"):
+            if sport in ("cfb", "mch") and game.get("match_round"):
                 cards[-1]["match_round"] = game["match_round"]
+            if sport == "mch" and game.get("venue"):
+                cards[-1]["venue"] = game["venue"]
             if sport == "wvb":
                 cards[-1].update(
                     period_scores=game["period_scores"], match_round=game["match_round"], venue=game["venue"],
@@ -241,7 +243,7 @@ def _sort_live(cards: list[dict]) -> list[dict]:
     for group in range(4):
         candidates = [card for card in cards if phase(card) == group]
         if len(candidates) > 1:
-            probability_candidates.extend(candidates)
+            probability_candidates.extend(card for card in candidates if card["sport"] != "mch")
     probabilities = _rank_probabilities(probability_candidates)
 
     def sort_key(card: dict) -> tuple:

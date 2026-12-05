@@ -1,4 +1,5 @@
-const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", "nhl", "wvb"]);
+const HOCKEY_SPORTS = new Set(["nhl", "mch"]);
+const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", ...HOCKEY_SPORTS, "wvb"]);
 let activeGameDetails = null;
 
 function gameDetailsTitle(game) {
@@ -224,9 +225,9 @@ function gamePeriodLabel(sport, period, statusDetail = "") {
   if (!Number.isInteger(period) || period < 1) return "";
   if (sport === "mlb") return String(period);
   if (sport === "wvb") return "S" + period;
-  const [regulation, prefix] = sport === "nhl" ? [3, "P"] : sport === "cbb" ? [2, "H"] : [4, "Q"];
+  const [regulation, prefix] = HOCKEY_SPORTS.has(sport) ? [3, "P"] : sport === "cbb" ? [2, "H"] : [4, "Q"];
   if (period <= regulation) return prefix + period;
-  if (sport === "nhl" && period === 5 && /\b(?:SO|shootout)\b/i.test(statusDetail)) return "SO";
+  if (HOCKEY_SPORTS.has(sport) && period === 5 && /\b(?:SO|shootout)\b/i.test(statusDetail)) return "SO";
   return period === regulation + 1 ? "OT" : (period - regulation) + "OT";
 }
 
@@ -261,7 +262,7 @@ function renderGamePeriodScores(selection) {
     const showTotal = offset === 0;
     const table = document.createElement("table");
     const label = sport === "mlb" ? "Score by inning" : sport === "cbb" ? "Score by half"
-      : sport === "nhl" ? "Score by period" : sport === "wvb" ? "Score by set" : "Score by quarter";
+      : HOCKEY_SPORTS.has(sport) ? "Score by period" : sport === "wvb" ? "Score by set" : "Score by quarter";
     const continuation = sport === "mlb" ? "Remaining innings" : "Additional overtime periods";
     table.setAttribute("aria-label", offset ? continuation : periods.length ? label : "Game score");
     const header = table.createTHead().insertRow();
@@ -582,29 +583,42 @@ function renderGamePregame(selection) {
   const layout = document.createElement("div");
   layout.className = "game-details-pregame-layout";
   if (analytics.childElementCount) layout.appendChild(analytics);
-  if (selection.game.pregame_odds || selection.receivedReply) renderGamePregameOdds(layout, selection);
+  if (selection.game.pregame_odds || (selection.receivedReply && selection.sport !== "mch")) renderGamePregameOdds(layout, selection);
   container.appendChild(layout);
+}
+
+function collegeHockeyCoverage(selection) {
+  const box = selection.boxScore;
+  return {
+    plays: Boolean(selection.plays?.length),
+    stats: Boolean(box?.team?.length || box?.players?.away?.length || box?.players?.home?.length),
+  };
 }
 
 function renderGameDetailsPanels(selection) {
   const pregame = selection.sport !== "wvb" && isGamePregame(selection.game);
   const showGameSections = Boolean(selection.game.status_state) && !pregame && selection.sport !== "mlb" && selection.sport !== "wvb";
-  const showStats = showGameSections && selection.section === "stats";
+  const limited = selection.sport === "mch" && selection.receivedReply;
+  const coverage = limited ? collegeHockeyCoverage(selection) : { plays: true, stats: true };
+  const showPlays = showGameSections && coverage.plays;
+  const showStatsTab = showGameSections && coverage.stats;
+  const showStats = showStatsTab && (selection.section === "stats" || !showPlays);
   const hasTorvik = selection.sport === "cbb" && selection.game.status_state === "in";
   const showTorvik = hasTorvik && selection.section === "torvik";
   const panel = pregame ? "pregame" : showStats ? "stats" : showTorvik ? "torvik" : "plays";
   const views = $("gameDetailsStatsViews");
   const torvikPanel = $("gameDetailsTorvikPanel");
-  $("gameDetailsNavigation").hidden = !pregame && !showGameSections;
+  $("gameDetailsNavigation").hidden = !pregame && !showPlays && !showStatsTab;
   $("gameDetailsPregamePanel").hidden = !pregame;
-  $("gameDetailsPlayPanel").hidden = !showGameSections || panel !== "plays";
+  $("gameDetailsPlayPanel").hidden = !showPlays || panel !== "plays";
   $("gameDetailsStatsPanel").hidden = !showStats;
   torvikPanel.hidden = !showTorvik;
   if (showTorvik) torvikPanel.replaceChildren(buildTorvikComparison(selection));
   views.hidden = !showStats;
   for (const button of $("gameDetails").querySelectorAll("[data-game-section]")) {
     const section = button.dataset.gameSection;
-    button.hidden = section === "pregame" ? !pregame : section === "torvik" ? !hasTorvik : !showGameSections;
+    button.hidden = section === "pregame" ? !pregame : section === "torvik" ? !hasTorvik
+      : section === "stats" ? !showStatsTab : !showPlays;
     button.setAttribute("aria-pressed", String(!button.hidden && section === panel));
   }
   if (!showStats) return;
@@ -624,22 +638,27 @@ function renderGameDetailsPanels(selection) {
 function renderGameDetails(selection, status) {
   const { game, sport } = selection;
   const live = game.status_state === "in";
-  const final = game.status_name === "STATUS_FINAL" || (game.status_state === "post" && !game.status_name);
+  const final = /^STATUS_FINAL(?:$|_)/.test(game.status_name || "") || (game.status_state === "post" && !game.status_name);
   const scheduled = isGamePregame(game);
   renderGameDetailsTitle(game, sport);
   if (typeof renderGameFavoriteButtons === "function") renderGameFavoriteButtons(selection);
   $("gameDetailsLeague").textContent = SPORT_LABELS[sport];
   const badge = $("gameDetailsState");
-  badge.textContent = live ? "Live" : final ? "Final" : scheduled ? "Scheduled" : game.status_detail || "Game details";
+  badge.textContent = live ? "Live" : final ? (sport === "mch" ? game.status_detail || "Final" : "Final")
+    : scheduled ? "Scheduled" : game.status_detail || "Game details";
   badge.classList.toggle("is-live", live);
   $("gameDetailsClock").textContent = live ? (game.status_detail || "") :
     scheduled && game.start_utc ? formatLocalTime(game.start_utc) : "";
   const statusLine = $("gameDetailsStatus");
+  if (!status && sport === "mch" && selection.receivedReply && (live || final)) {
+    const coverage = collegeHockeyCoverage(selection);
+    if (!coverage.plays && !coverage.stats) status = "Play-by-play and box scores aren’t available for this game.";
+  }
   if (statusLine.textContent !== status) statusLine.textContent = status;
   statusLine.hidden = !status;
   $("gameDetailsNetwork").textContent = game.network || "";
   const eventInfo = $("gameDetailsEventInfo");
-  eventInfo.textContent = sport === "wvb" ? [game.match_round, game.venue].filter(Boolean).join(" · ")
+  eventInfo.textContent = ["wvb", "mch"].includes(sport) ? [game.match_round, game.venue].filter(Boolean).join(" · ")
     : sport === "cfb" ? (game.match_round || "") : "";
   eventInfo.hidden = !eventInfo.textContent;
   const espn = $("gameDetailsEspn");

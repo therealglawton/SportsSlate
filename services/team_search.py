@@ -17,6 +17,7 @@ LEAGUES = {
     "cbb": "CBB NCAAM NCAA Mens College Basketball",
     "nba": "NBA National Basketball Association",
     "nhl": "NHL National Hockey League",
+    "mch": "MCH NCAA Men’s Mens College Ice Hockey",
     "wvb": "WVB NCAA Womens College Volleyball",
 }
 RESULT_LIMIT = 24

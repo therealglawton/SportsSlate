@@ -16,6 +16,25 @@ class ExploreTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
+    def test_college_hockey_player_uses_espn_core_and_college_hockey_has_no_standings(self):
+        athlete = {
+            "id": "5275453", "displayName": "Chris Able", "position": {"displayName": "Defense"},
+            "team": {"$ref": "http://sports.core.api.espn.com/v2/sports/hockey/leagues/mens-college-hockey/seasons/2027/teams/194?lang=en"},
+        }
+        team = {"id": "194", "displayName": "Ohio State Buckeyes"}
+        with (
+            patch.object(explore, "_feed", side_effect=[athlete, {"team": team}]) as feed,
+            patch("routers.explore.get_standings") as standings,
+        ):
+            player = self.client.get("/players/mch/5275453")
+            disabled = self.client.get("/standings?sport=mch", follow_redirects=False)
+        self.assertEqual(player.status_code, 200)
+        self.assertIn("/teams/mch/194?tab=roster", player.text)
+        self.assertIn("Chris Able", player.text)
+        self.assertIn("/leagues/mens-college-hockey/athletes/5275453", feed.call_args_list[0].args[0])
+        self.assertEqual(disabled.headers["location"], "/standings")
+        standings.assert_not_called()
+
     def test_search_suggestions_point_to_team_and_player_pages(self):
         data = {
             "teams": [{"sport": "mlb", "team_id": "1", "label": "Baltimore Orioles"}],

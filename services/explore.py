@@ -11,10 +11,10 @@ from services.snapshots import snapshots
 from utils.dates import TZ
 
 
-ExploreSport = Literal["nfl", "cfb", "nba", "cbb", "mlb", "nhl", "wvb"]
+ExploreSport = Literal["nfl", "cfb", "nba", "cbb", "mlb", "nhl", "mch", "wvb"]
 LEAGUES = {
     "nfl": "NFL", "cfb": "College Football", "nba": "NBA", "cbb": "Men’s College Basketball",
-    "mlb": "MLB", "nhl": "NHL", "wvb": "Women’s College Volleyball",
+    "mlb": "MLB", "nhl": "NHL", "mch": "Men’s College Hockey", "wvb": "Women’s College Volleyball",
 }
 FOOTBALL_DIVISIONS = {"fbs": "FBS", "fcs": "FCS", "d2": "Division II", "d3": "Division III"}
 FOOTBALL_GROUPS = {"fbs": 80, "fcs": 81, "d2": 57, "d3": 58}
@@ -220,15 +220,29 @@ def get_team(sport: ExploreSport, team_id: str, view: str) -> dict | None:
 
 def get_player(sport: ExploreSport, player_id: str, team_id: str = "") -> dict | None:
     path = _sport_path(sport)
-    url = f"https://site.web.api.espn.com/apis/common/v3/sports/{path}/athletes/{player_id}"
+    if sport == "mch":
+        url = f"https://sports.core.api.espn.com/v2/sports/hockey/leagues/mens-college-hockey/athletes/{player_id}"
+    else:
+        url = f"https://site.web.api.espn.com/apis/common/v3/sports/{path}/athletes/{player_id}"
     try:
-        athlete = (_feed(url, ttl=900) or {}).get("athlete") or {}
+        payload = _feed(url, ttl=900) or {}
+        athlete = payload if sport == "mch" else payload.get("athlete") or {}
     except FeedUnavailable as exc:
         athlete = {}
         unavailable = exc
     else:
         unavailable = None
     team = _team(athlete.get("team") or {})
+    if sport == "mch" and not team["id"] and numeric_id(athlete.get("id")) == player_id:
+        team_ref = (athlete.get("team") or {}).get("$ref") or ""
+        match = re.search(r"/teams/([0-9]{1,20})(?:\?|$)", team_ref)
+        if match:
+            try:
+                team = _team((_feed(f"{ESPN_TEAMS_URLS[sport]}/{match[1]}", ttl=1800) or {}).get("team") or {})
+            except FeedUnavailable:
+                pass
+            if not team["id"]:
+                team["id"] = match[1]
     if not team["id"] and team_id:
         try:
             roster = get_team(sport, team_id, "roster")

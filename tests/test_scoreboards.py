@@ -24,6 +24,39 @@ def game(event_id, state, start="2025-11-15T19:00:00Z", situation=None):
     return {"id": event_id, "competitions": [competition]}
 
 
+class CollegeHockeyTests(unittest.TestCase):
+    def test_college_hockey_preserves_live_scores_and_final_overtime_details(self):
+        live = game("401923166", "in")
+        final = game("401923168", "post")
+        for event, detail in ((live, "End of 2nd"), (final, "Final/OT")):
+            competition = event["competitions"][0]
+            competition["status"]["type"]["shortDetail"] = detail
+            competition["venue"] = {"fullName": "Schottenstein Center"}
+            for team, name, goals in zip(competition["competitors"], ("Michigan State", "Ohio State"), (4, 5)):
+                team["team"]["displayName"] = name
+                team["score"] = str(goals)
+                team["linescores"] = [{"period": period, "value": 1} for period in range(1, 5)]
+        scores = Mock(status_code=200)
+        scores.json.return_value = {"events": [live, final]}
+        summary = Mock()
+        summary.json.return_value = {"boxscore": {"teams": [], "players": []}, "plays": []}
+        with (
+            patch.object(espn, "snapshots", SnapshotCache()),
+            patch.object(game_details, "snapshots", SnapshotCache()),
+            patch.object(espn.requests, "get", side_effect=[scores, summary]) as get,
+        ):
+            board = build.build_games_for_date("20251115", "2025-11-15", "mch")
+            active, = slate.get_live_slate(["mch"], date(2025, 11, 15))["live"]
+            details = game_details.get_game_details("mch", "401923168", date(2025, 11, 15))
+        self.assertIn("/hockey/mens-college-hockey/scoreboard", get.call_args_list[0].args[0])
+        self.assertEqual((active["sport"], active["detail"], active["home_score"]), ("mch", "End of 2nd", 5))
+        self.assertEqual(board["games"][1]["away_score"], 4)
+        self.assertEqual(details["game"]["venue"], "Schottenstein Center")
+        self.assertEqual(details["game"]["status_detail"], "Final/OT")
+        self.assertEqual(details["game"]["period_scores"][-1], {"period": 4, "home": 1, "away": 1})
+        self.assertEqual(details["plays"], [])
+
+
 class TorvikTests(unittest.TestCase):
     def test_season_cache_preserves_pregame_odds_for_completed_games(self):
         row = [None] * 55

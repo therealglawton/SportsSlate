@@ -14,7 +14,7 @@ from services.directory_search import search_directory
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parents[1] / "templates"))
 ID_PATTERN = r"^[0-9]{1,20}$"
-STANDINGS_LEAGUES = {sport: label for sport, label in LEAGUES.items() if sport != "wvb"}
+STANDINGS_LEAGUES = {sport: label for sport, label in LEAGUES.items() if sport not in {"wvb", "mch"}}
 
 
 def pro_standings_filters(sport: str, groups: list[dict], conference, division, legacy_id: str) -> dict | None:

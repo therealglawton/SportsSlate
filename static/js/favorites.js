@@ -12,6 +12,7 @@ const FAVORITE_LEAGUES = {
   cbb: ["Men’s college basketball", "CBB NCAAM NCAA"],
   nba: ["NBA", "National Basketball Association"],
   nhl: ["NHL", "National Hockey League"],
+  mch: ["Men’s college hockey", "MCH NCAA ice hockey"],
   pga: ["PGA Tour", "Golf"],
   wvb: ["Women’s college volleyball", "WVB NCAA"],
 };

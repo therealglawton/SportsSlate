@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
 from services.accounts import AccountStore, SESSION_LIFETIME, token_hash
-from services.slate import Sport
+from services.slate import SPORTS, Sport
 
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class FavoriteChange(BaseModel):
 class PreferenceChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    visible_sports: list[Sport] | None = Field(default=None, min_length=1, max_length=8)
+    visible_sports: list[Sport] | None = Field(default=None, min_length=1, max_length=len(SPORTS))
     live_major_only: StrictBool | None = None
     cbb_min_thrill: Literal[0, 40, 50, 60, 70, 80] | None = None
     cbb_conference: str | None = Field(default=None, pattern=r"^(?:hi|mid|conf:[0-9]{1,20})?$")

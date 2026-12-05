@@ -25,11 +25,12 @@ const SPORT_TABS = {
   cbb: "tabCbb",
   nba: "tabNba",
   nhl: "tabNhl",
+  mch: "tabMch",
   pga: "tabPga",
   wvb: "tabWvb",
 };
 const ALL_SPORTS = Object.keys(SPORT_TABS);
-const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", pga: "PGA Tour", wvb: "Women’s volleyball" };
+const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", mch: "Men’s College Hockey", pga: "PGA Tour", wvb: "Women’s volleyball" };
 const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 
 const state = {
@@ -1064,7 +1065,7 @@ function renderCards(games) {
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
   const isVolleyball = state.sport === "wvb";
-  const showsLiveScoreboard = state.sport === "nba" || state.sport === "nhl" || isVolleyball;
+  const showsLiveScoreboard = state.sport === "nba" || HOCKEY_SPORTS.has(state.sport) || isVolleyball;
   board.innerHTML = "";
 
   if (!games.length) {
@@ -1215,7 +1216,7 @@ function renderCards(games) {
       card.appendChild(badge);
       card.appendChild(matchup);
       appendPregameSpread(card, state.sport, g);
-      if (isVolleyball || state.sport === "cfb") appendGameContext(card, g, state.sport);
+      if (isVolleyball || state.sport === "cfb" || state.sport === "mch") appendGameContext(card, g, state.sport);
       card.appendChild(meta);
 
       board.appendChild(card);
@@ -1252,7 +1253,7 @@ function renderCards(games) {
     if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
       card.appendChild(main);
     }
-    if (isVolleyball || state.sport === "cfb") appendGameContext(card, g, state.sport);
+    if (isVolleyball || state.sport === "cfb" || state.sport === "mch") appendGameContext(card, g, state.sport);
 
     // Show probable starting pitchers for upcoming games when available
     const probDiv = document.createElement("div");
@@ -2273,7 +2274,7 @@ function renderLiveSlate(data) {
       if (game.sport === "wvb") score.textContent += " sets";
       card.appendChild(score);
     }
-    if (game.sport === "wvb" || game.sport === "cfb") appendGameContext(card, detailsGame, game.sport);
+    if (["wvb", "cfb", "mch"].includes(game.sport)) appendGameContext(card, detailsGame, game.sport);
     appendPregameSpread(card, game.sport, detailsGame);
     if (game.network) {
       const network = document.createElement("span");

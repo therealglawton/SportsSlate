@@ -267,18 +267,22 @@ test("NBA uses four quarters and honors saved sport selections", () => {
   assert.deepEqual(periods, ["Q1", "Q4", "OT", "2OT"]);
 });
 
-test("NHL uses three periods and distinguishes shootouts from playoff overtime", () => {
+test("hockey uses three periods and distinguishes shootouts from playoff overtime", () => {
   const context = loadUi();
   const result = vm.runInContext(`
     JSON.stringify({
       enabled: getPersistedVisibleSports().includes("nhl") && GAME_DETAILS_SPORTS.has("nhl"),
+      collegeEnabled: getPersistedVisibleSports().includes("mch") && GAME_DETAILS_SPORTS.has("mch"),
       periods: [1, 2, 3, 4, 5].map((period) => gamePeriodLabel("nhl", period, "Final/2OT")),
+      collegePeriods: [1, 2, 3, 4, 5].map((period) => gamePeriodLabel("mch", period, "Final/2OT")),
       shootout: gamePeriodLabel("nhl", 5, "Final/SO"),
     });
   `, context);
   assert.deepEqual(JSON.parse(result), {
     enabled: true,
+    collegeEnabled: true,
     periods: ["P1", "P2", "P3", "OT", "2OT"],
+    collegePeriods: ["P1", "P2", "P3", "OT", "2OT"],
     shootout: "SO",
   });
 });

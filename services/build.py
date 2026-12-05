@@ -125,7 +125,7 @@ def _attach_conf_fields(out_game: dict, e: dict) -> dict:
 def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb", *, fbs_only: bool = False) -> dict:
     scoreboard = get_scoreboard_snapshot(date_espn, sport, fbs_only=fbs_only)
     football = sport in ("cfb", "nfl")
-    espn_games = parse_games(scoreboard.data, football=football, volleyball=sport == "wvb")
+    espn_games = parse_games(scoreboard.data, football=football, volleyball=sport == "wvb", college_hockey=sport == "mch")
     future = is_future_yyyymmdd_eastern(date_espn)
     date_kp = kp_date(date_kp)
     projections = None

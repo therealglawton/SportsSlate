@@ -151,6 +151,17 @@ class AccountTests(unittest.TestCase):
             self.assertEqual({team["sport"] for team in basketball["teams"]}, {"cbb"})
             self.assertEqual(client.get("/api/teams/search", params={"q": "M"}).status_code, 422)
 
+    def test_college_hockey_favorites_and_visible_sports_use_existing_account_records(self):
+        self.client.cookies.set(self.cookie, self.store.start_session("hockey-fan", "fan@example.com", None))
+        headers = {"Origin": self.origin}
+        for item in ({"sport": "mch", "saved": True},
+                     {"sport": "mch", "team_id": "127", "label": "Michigan State Spartans", "saved": True}):
+            self.assertEqual(self.client.put("/favorites", headers=headers, json=item).status_code, 200)
+        self.assertEqual({row["team_id"] for row in self.client.get("/favorites").json()["favorites"]}, {"", "127"})
+        self.assertEqual(self.client.patch("/preferences", headers=headers, json={
+            "visible_sports": list(scoreboard.SPORTS),
+        }).json()["preferences"]["visible_sports"], list(scoreboard.SPORTS))
+
     def test_database_outage_leaves_guest_scores_available(self):
         mounted = [route for route in scoreboard.app.router.routes if route.path != "/api/account"]
         with patch.object(scoreboard.app.router, "routes", mounted):

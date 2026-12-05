@@ -162,7 +162,7 @@
             </p>
           </div>
         </div>
-        {% if sport != "wvb" %}
+        {% if sport not in ("wvb", "mch") %}
           {% set player_path = "/players/" ~ sport ~ "/" ~ data.id %}
           {% set player_context = ("team=" ~ team_id ~ ("&from_roster=1" if from_roster else "")) if team_id else "" %}
           <nav class="tabs" aria-label="Player sections">

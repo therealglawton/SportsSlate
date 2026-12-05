@@ -12,13 +12,14 @@ from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot,
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import snapshots
 
-GameSport = Literal["nfl", "cfb", "cbb", "nba", "nhl", "mlb", "wvb"]
+GameSport = Literal["nfl", "cfb", "cbb", "nba", "nhl", "mch", "mlb", "wvb"]
+HOCKEY_SPORTS = {"nhl", "mch"}
 logger = logging.getLogger(__name__)
 RECENT_PLAY_LIMIT = 6
 
 
 def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
-    if sport in ("cbb", "nba", "nhl"):
+    if sport in {"cbb", "nba", *HOCKEY_SPORTS}:
         plays = payload.get("plays") or []
     else:
         drives = payload.get("drives") or {}
@@ -127,13 +128,13 @@ def _player_stats(boxscore: dict, side_by_id: dict, sport: GameSport | None = No
         if not side:
             continue
         groups = team.get("statistics") or []
-        if sport == "nhl":
+        if sport in HOCKEY_SPORTS:
             # Process position-specific rows before the aggregate skater group.
             groups = sorted(groups, key=lambda group: group.get("name") == "skaters")
         seen_skaters = set()
         for group in groups:
             group_name = group.get("name")
-            nhl_title = NHL_PLAYER_GROUP_LABELS.get(group_name) if sport == "nhl" else None
+            nhl_title = NHL_PLAYER_GROUP_LABELS.get(group_name) if sport in HOCKEY_SPORTS else None
             is_nhl_skater = nhl_title in ("Forwards", "Defensemen", "Skaters")
             title = PLAYER_GROUP_LABELS.get(group_name) or group.get("text") or "Box score"
             title = nhl_title or title
@@ -206,7 +207,9 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
             raise HTTPException(status_code=502, detail="The team schedule is temporarily unavailable.") from exc
     if not raw and scoreboard_error:
         raise scoreboard_error
-    games = parse_games({"events": [raw]}, football=sport in ("nfl", "cfb"), volleyball=sport == "wvb") if raw else []
+    games = parse_games(
+        {"events": [raw]}, football=sport in ("nfl", "cfb"), volleyball=sport == "wvb", college_hockey=sport == "mch",
+    ) if raw else []
     if not games:
         raise HTTPException(status_code=404, detail="That game is unavailable on the selected date.")
 

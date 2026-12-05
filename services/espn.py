@@ -12,6 +12,7 @@ ESPN_SCOREBOARD_URLS = {
     "cbb": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard",
     "nba": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
     "nhl": "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard",
+    "mch": "https://site.api.espn.com/apis/site/v2/sports/hockey/mens-college-hockey/scoreboard",
     "cfb": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard",
     "nfl": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
 }
@@ -221,7 +222,9 @@ def period_scores(competition: dict) -> list[dict]:
     return [scores[period] for period in sorted(scores)]
 
 
-def parse_games(scoreboard_json: dict, *, football: bool = False, volleyball: bool = False) -> list[dict]:
+def parse_games(
+    scoreboard_json: dict, *, football: bool = False, volleyball: bool = False, college_hockey: bool = False,
+) -> list[dict]:
     events = scoreboard_json.get("events", []) or []
     games = []
 
@@ -370,6 +373,8 @@ def parse_games(scoreboard_json: dict, *, football: bool = False, volleyball: bo
             odds = read_pregame_odds(comp.get("odds") or [], comp.get("competitors") or [])
             if odds:
                 game["pregame_odds"] = odds
+        if college_hockey:
+            game["venue"] = (comp.get("venue") or {}).get("fullName") or ""
         situation = comp.get("situation")
         at_halftime = stype.get("name") == "STATUS_HALFTIME" or _football_text(status_detail).casefold() == "halftime"
         if football and stype.get("state") == "in" and isinstance(situation, dict) and situation and not at_halftime:
@@ -387,6 +392,8 @@ def espn_game_url(event_id: str | None, sport: str = "cbb") -> str:
         return f"https://www.espn.com/nfl/game?gameId={event_id}"
     if sport in ("nba", "nhl"):
         return f"https://www.espn.com/{sport}/game?gameId={event_id}"
+    if sport == "mch":
+        return f"https://www.espn.com/mens-college-hockey/game/_/gameId/{event_id}"
     if sport == "wvb":
         return "https://www.espn.com/womens-college-volleyball/scoreboard"
     return f"https://www.espn.com/mens-college-basketball/game?gameId={event_id}"
