@@ -109,7 +109,7 @@ class ExploreTests(unittest.TestCase):
         self.assertEqual(wrong_date.status_code, 404)
 
     def test_roster_links_to_a_player_when_only_the_roster_has_a_profile(self):
-        athlete = {"id": "123", "displayName": "Test Player", "jersey": "8", "position": {"name": "Quarterback"}}
+        athlete = {"id": "123", "displayName": "Test Player", "displayJersey": "#0", "position": {"name": "Quarterback"}}
         payload = {"team": PLATTEVILLE, "athletes": [{"position": "offense", "items": [athlete]}]}
 
         def feed(url, **options):
@@ -121,7 +121,8 @@ class ExploreTests(unittest.TestCase):
             missing = self.client.get("/players/cfb/123?team=2187")
         self.assertIn('/players/cfb/123?team=272', roster.text)
         self.assertEqual(player.status_code, 200)
-        self.assertIn("Quarterback", player.text)
+        self.assertIn("Quarterback · #0", player.text)
+        self.assertNotIn("##0", player.text)
         self.assertIn("Wisconsin Platteville Pioneers", player.text)
         self.assertEqual(missing.status_code, 404)
 

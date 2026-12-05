@@ -158,7 +158,7 @@
             <p class="entity-meta">
               {% if data.team.id %}<a class="name-link" href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster">{{ data.team.name or "Team roster" }}</a>
               {% elif data.team.name %}{{ data.team.name }}{% endif %}
-              {% if data.position %}<span class="subtle">{{ data.position }}{% if data.jersey %} · #{{ data.jersey }}{% endif %}</span>{% endif %}
+              {% if data.position %}<span class="subtle">{{ data.position }}{% if data.jersey %} · #{{ (data.jersey|string|trim).lstrip('#') }}{% endif %}</span>{% endif %}
             </p>
           </div>
         </div>

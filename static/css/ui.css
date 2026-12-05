@@ -1962,10 +1962,6 @@ html.future .meta-row .network {
 
 html.future .game-card.future-cbb-card {
   aspect-ratio: auto;
-  border-left: 6px solid #1d4ed8;
-  background:
-    radial-gradient(circle at 8% 14%, rgba(37, 99, 235, 0.17), rgba(37, 99, 235, 0) 42%),
-    linear-gradient(160deg, #ffffff 0%, #f8fbff 100%);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1985,17 +1981,12 @@ html.future .future-cbb-time {
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #1e3a8a;
-  background: #dbeafe;
-  border: 1px solid #bfdbfe;
+  color: #334155;
+  background: #f9fafb;
+  border: 1px solid var(--border);
   border-radius: 999px;
   padding: 3px 8px;
   white-space: nowrap;
-}
-
-.game-card .matchup-scoreboard-projected {
-  background: #eff6ff;
-  border-color: #bfdbfe;
 }
 
 .matchup-projection-label {
@@ -2010,10 +2001,6 @@ html.future .future-cbb-time {
   color: #1e40af;
 }
 
-html.future.cbb #cardBoard {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
-}
-
 .cbb-card-footer,
 html.future .future-cbb-card .meta-row {
   flex-wrap: wrap;
@@ -2021,7 +2008,7 @@ html.future .future-cbb-card .meta-row {
 }
 
 html.future .future-cbb-card .meta-row {
-  border-top: 1px solid #dbeafe;
+  border-top: 1px solid var(--border);
   padding-top: 8px;
 }
 
