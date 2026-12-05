@@ -91,7 +91,9 @@ section { margin-top: 26px; }
   padding: 8px 12px;
 }
 
-.search-form input { flex: 1; min-width: 125px; color: var(--ink); background: #fff; }
+.explore-search-field { flex: 1; min-width: 125px; z-index: 1; }
+.explore-search-field .directory-popover { width: min(420px, calc(100vw - 36px)); }
+.explore-search-field .directory-search-icon { inset-block-start: 16px; }
 .standings-controls select { max-width: 100%; color: var(--ink); background: var(--surface); }
 button { color: #fff; background: var(--ink); font-size: .875rem; font-weight: 700; cursor: pointer; }
 

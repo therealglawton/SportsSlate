@@ -7,6 +7,7 @@
   const list = document.getElementById("directorySuggestions");
   const message = document.getElementById("directoryMessage");
   const allResults = document.getElementById("directoryAllResults");
+  const hasStandingsLink = Boolean(popover.querySelector('a[href="/standings"]'));
   let timer;
   let request;
   let query = null;
@@ -52,10 +53,11 @@
       heading.setAttribute("aria-hidden", "true");
       group.appendChild(heading);
       for (const row of rows) {
-        const option = document.createElement("div");
+        const option = document.createElement("a");
         option.id = "directory-option-" + options.length;
         option.className = "directory-option";
-        option.dataset.url = row.url;
+        option.href = row.url;
+        option.tabIndex = -1;
         option.setAttribute("role", "option");
         option.setAttribute("aria-selected", "false");
         const name = document.createElement("strong");
@@ -93,7 +95,7 @@
 
   function update() {
     const value = input.value.trim();
-    setOpen(true);
+    setOpen(hasStandingsLink || value.length >= 2);
     if (value === query) return;
     query = value;
     clearTimeout(timer);
@@ -115,8 +117,9 @@
     if (!event.isComposing) update();
   });
   input.addEventListener("compositionend", update);
-  form.addEventListener("focusout", (event) => {
-    if (!form.contains(event.relatedTarget)) setOpen(false);
+  // Safari can blur the input before a tapped link receives its click.
+  document.addEventListener("focusin", (event) => {
+    if (!form.contains(event.target)) setOpen(false);
   });
   document.addEventListener("pointerdown", (event) => {
     if (!form.contains(event.target)) setOpen(false);
@@ -130,23 +133,16 @@
     }
     if (event.target !== input || event.isComposing || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
-    setOpen(true);
+    setOpen(hasStandingsLink || input.value.trim().length >= 2);
     if (!options.length) return;
     const next = event.key === "ArrowDown" ? (active + 1) % options.length
       : active <= 0 ? options.length - 1 : active - 1;
     select(next);
   });
-  list.addEventListener("mousedown", (event) => {
-    if (event.target.closest("[data-url]")) event.preventDefault();
-  });
-  list.addEventListener("click", (event) => {
-    const option = event.target.closest("[data-url]");
-    if (option) window.location.assign(option.dataset.url);
-  });
   form.addEventListener("submit", (event) => {
     if (active !== -1 && !popover.hidden) {
       event.preventDefault();
-      window.location.assign(options[active].dataset.url);
+      window.location.assign(options[active].href);
     } else if (input.value.trim().length < 2) {
       event.preventDefault();
     }

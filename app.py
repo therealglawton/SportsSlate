@@ -86,8 +86,8 @@ def ui():
     # Use regex to handle existing version numbers in script tags
     # Replace CSS href
     html_content = re.sub(
-        r'href="/static/css/ui\.css(\?v=[^"]*)?',
-        f'href="/static/css/ui.css?v={APP_VERSION}',
+        r'href="/static/css/(ui|directory_search)\.css(\?v=[^"]*)?',
+        lambda match: f'href="/static/css/{match[1]}.css?v={APP_VERSION}',
         html_content
     )
     

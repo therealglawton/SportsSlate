@@ -1,0 +1,107 @@
+.directory-search-field { position: relative; }
+
+.directory-search-icon {
+  position: absolute;
+  inset-block-start: 14px;
+  inset-inline-start: 13px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid #64748b;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.directory-search-icon::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 1.5px;
+  inset-inline-start: 8px;
+  inset-block-start: 8px;
+  border-radius: 2px;
+  background: #64748b;
+  transform: rotate(45deg);
+  transform-origin: left center;
+}
+
+.directory-search-field input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px 0 34px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 11px;
+  background: var(--row, var(--surface));
+  color: var(--text, var(--ink));
+  font: inherit;
+  font-size: 14px;
+}
+
+.directory-search-field input::placeholder { color: var(--muted); opacity: 1; }
+.directory-search-field input:focus-visible { outline: 2px solid #315d9d; outline-offset: 1px; }
+
+.directory-popover {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + 7px);
+  width: min(352px, calc(100vw - 28px));
+  box-sizing: border-box;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgb(15 23 42 / 15%);
+}
+
+#directorySuggestions { max-height: min(355px, 50dvh); overflow: auto; padding: 4px; }
+
+.directory-result-heading {
+  padding: 8px 9px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.directory-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-decoration: none;
+  color: inherit;
+}
+
+.directory-option:hover, .directory-option[aria-selected="true"] { background: var(--rowHover, var(--surface)); }
+.directory-option strong { font-size: 14px; }
+.directory-option span { color: var(--muted); font-size: 12px; text-align: end; }
+.directory-message { margin: 0; padding: 12px; color: var(--muted); font-size: 13px; }
+
+.directory-search-links {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+}
+
+#directorySuggestions:not([hidden]) ~ .directory-search-links,
+.directory-message:not([hidden]) + .directory-search-links { border-top: 1px solid var(--border, var(--line)); }
+
+.directory-search-links a {
+  padding-block: 11px;
+  color: #2453a2;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.directory-search-links a:hover { text-decoration: underline; }
+.directory-search-links a:last-child { margin-inline-start: auto; }
+
+@media (pointer: coarse) {
+  .directory-search-field input { font-size: 16px; }
+}

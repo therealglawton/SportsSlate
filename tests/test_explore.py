@@ -29,6 +29,10 @@ class ExploreTests(unittest.TestCase):
         self.assertEqual(suggestions.json()["players"][0]["url"], "/players/mlb/2")
         self.assertIn('/players/mlb/2', results.text)
         self.assertIn('/teams/mlb/1', results.text)
+        for path in ("/ui", "/explore"):
+            html = self.client.get(path).text
+            self.assertIn('id="directoryQuery"', html)
+            self.assertIn("/static/js/directory_search.js?v=", html)
 
     def test_player_search_uses_numeric_athlete_ids_and_matches_partial_names(self):
         player = {

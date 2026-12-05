@@ -33,6 +33,10 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/static/css/explore.css?v={{ version }}">
+  {% if view == "explore" %}
+  <link rel="stylesheet" href="/static/css/directory_search.css?v={{ version }}">
+  <script defer src="/static/js/directory_search.js?v={{ version }}"></script>
+  {% endif %}
   <script defer src="/static/js/pwa.js?v={{ version }}"></script>
 </head>
 <body>
@@ -47,9 +51,18 @@
     <main id="main">
       {% if view == "explore" %}
         <h1>Find teams and players</h1>
-        <form action="/explore" class="search-form" role="search">
-          <input id="team-search" type="search" name="q" value="{{ query }}" minlength="2" maxlength="80"
-                 placeholder="Search teams and players" aria-label="Search teams and players" required>
+        <form id="directorySearch" action="/explore" class="search-form" role="search">
+          <div class="directory-search-field explore-search-field">
+            <span class="directory-search-icon" aria-hidden="true"></span>
+            <input id="directoryQuery" type="search" name="q" value="{{ query }}" minlength="2" maxlength="80"
+                   placeholder="Search teams and players" aria-label="Search teams and players" required autocomplete="off"
+                   role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="directorySuggestions">
+            <div id="directoryPopover" class="directory-popover" hidden>
+              <div id="directorySuggestions" role="listbox" aria-label="Search suggestions" hidden></div>
+              <p id="directoryMessage" class="directory-message" role="status" hidden></p>
+              <div class="directory-search-links"><a id="directoryAllResults" href="/explore" hidden>All results</a></div>
+            </div>
+          </div>
           <button type="submit">Search</button>
         </form>
         {% if results %}
