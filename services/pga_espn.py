@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 import requests
 from fastapi import HTTPException
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
 PGA_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard"
+PGA_COMPETITOR_STATUS_URL = (
+    "https://sports.core.api.espn.com/v2/sports/golf/leagues/pga/events/{}/competitions/{}/competitors/{}/status"
+)
+INACTIVE_PLAYER_LABELS = {"WD", "CUT", "DQ", "DNS"}
 REQUEST_HEADERS = {"User-Agent": "sports-slate/1.0"}
 
 
@@ -133,7 +140,7 @@ def _normalize_leaderboard_rows(
         row = {
             "order": comp.get("order"),
             "player": {
-                "id": athlete.get("id"),
+                "id": athlete.get("id") or comp.get("id"),
                 "name": athlete.get("displayName") or athlete.get("fullName") or athlete.get("shortName") or "Unknown",
                 "short_name": athlete.get("shortName"),
                 "country": ((athlete.get("flag") or {}).get("alt")),
@@ -231,6 +238,50 @@ def get_pga_live_leaders(competition: dict, status: dict) -> list[dict]:
     ]
 
 
+def _pga_player_status(event_id: str, competition_id: str, player_id: str) -> str | None:
+    def fetch() -> str | None:
+        url = PGA_COMPETITOR_STATUS_URL.format(event_id, competition_id, player_id)
+        response = requests.get(url, timeout=2, headers=REQUEST_HEADERS)
+        response.raise_for_status()
+        status = response.json()
+        return next((label for label in (status.get("displayValue"), (status.get("type") or {}).get("shortDetail"))
+                     if label in INACTIVE_PLAYER_LABELS), None)
+
+    try:
+        return snapshots.get(("pga-player-status", event_id, competition_id, player_id), fetch, ttl=120).data
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _apply_pga_player_statuses(rows: list[dict], event: dict, competition: dict, tournament_tz: str) -> None:
+    event_id = str(event.get("id") or "")
+    competition_id = str(competition.get("id") or event_id)
+    if not (event_id.isdigit() and competition_id.isdigit()):
+        return
+    venue_zone = {"PST": "America/Los_Angeles", "HST": "Pacific/Honolulu"}.get(tournament_tz, "America/New_York")
+    venue_now = datetime.now(ZoneInfo(venue_zone)).replace(tzinfo=None)
+    candidates = []
+    for row in rows:
+        player_id = str(row["player"]["id"] or "")
+        if not (row["not_started"] and row["tee_time"] and player_id.isdigit()):
+            continue
+        try:
+            # The scoreboard time is venue-local even when its abbreviation differs.
+            parts = row["tee_time"].split()
+            local_tee = datetime.strptime(" ".join(parts[:4] + parts[-1:]), "%a %b %d %H:%M:%S %Y")
+        except ValueError:
+            continue
+        if local_tee <= venue_now:
+            candidates.append((row, player_id))
+    if candidates:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = pool.map(lambda candidate: _pga_player_status(event_id, competition_id, candidate[1]), candidates)
+            for (row, _), label in zip(candidates, statuses):
+                if label:
+                    row["player_status"] = label
+                    row["position"] = None
+
+
 def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, timeout: int = 8) -> Dict[str, Any]:
     scoreboard = get_pga_scoreboard_snapshot(date_yyyymmdd, timeout)
     events = scoreboard.data.get("events") or []
@@ -265,6 +316,8 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
         tournament_tz = "HST"
     elif "LOS ANGELES" in event_name or "CALIFORNIA" in event_name:
         tournament_tz = "PST"
+    if status.get("state") in ("in", "post"):
+        _apply_pga_player_statuses(leaderboard, event, competition, tournament_tz)
 
     return {
         "date": date_yyyymmdd,

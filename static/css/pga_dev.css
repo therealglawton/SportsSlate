@@ -153,12 +153,10 @@
   background: transparent;
 }
 
-.player-flag-placeholder {
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  background: transparent;
-  border: 1px solid #e5e7eb;
+.player-country {
+  color: #475569;
+  font-size: 0.7rem;
+  line-height: 1.2;
 }
 
 tr.not-started td {

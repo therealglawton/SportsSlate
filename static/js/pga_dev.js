@@ -80,16 +80,26 @@ function pgaPlayerCell(player = {}) {
   const content = document.createElement("span");
   content.className = "player-cell";
 
+  const country = document.createElement("span");
+  country.className = "player-country";
+  country.textContent = player.country || "";
+  country.hidden = !country.textContent;
+  content.appendChild(country);
+
   if (player.country_flag) {
     try {
       const url = new URL(player.country_flag);
       if (url.protocol === "https:") {
+        country.hidden = true;
         const flag = document.createElement("img");
         flag.className = "player-flag";
-        flag.src = url.href;
         flag.alt = player.country || "";
-        flag.loading = "lazy";
         flag.decoding = "async";
+        flag.addEventListener("error", () => {
+          flag.remove();
+          country.hidden = !country.textContent;
+        }, { once: true });
+        flag.src = url.href;
         content.appendChild(flag);
       }
     } catch {
@@ -112,7 +122,8 @@ function renderPgaRows() {
     const holes = golfer.round_holes?.[selected] ?? (activeRound ? golfer.holes_completed : null);
     const score = golfer.waiting_to_start ? "—" : (golfer.score?.display || "—");
     const roundScore = golfer.round_to_par?.[selected] ?? "—";
-    const thru = activeRound && golfer.not_started && golfer.tee_time ? pgaTeeTime(golfer.tee_time) : (holes ?? "—");
+    const thru = activeRound && golfer.player_status ? golfer.player_status
+      : activeRound && golfer.not_started && golfer.tee_time ? pgaTeeTime(golfer.tee_time) : (holes ?? "—");
     const row = document.createElement("tr");
     row.classList.toggle("not-started", Boolean(golfer.waiting_to_start));
     row.append(
