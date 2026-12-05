@@ -24,6 +24,22 @@
 
     <header class="page-header">
       <h1 class="page-title">Today’s Sports Slate</h1>
+      <form id="directorySearch" class="scoreboard-search" action="/explore" role="search">
+        <div class="directory-search-field">
+          <span class="directory-search-icon" aria-hidden="true"></span>
+          <input id="directoryQuery" name="q" type="search" placeholder="Teams and players"
+                 aria-label="Search teams and players" maxlength="80" autocomplete="off"
+                 role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="directorySuggestions">
+        </div>
+        <div id="directoryPopover" class="directory-popover" hidden>
+          <div id="directorySuggestions" role="listbox" aria-label="Search suggestions" hidden></div>
+          <p id="directoryMessage" class="directory-message" role="status" hidden></p>
+          <div class="directory-search-links">
+            <a id="directoryAllResults" href="/explore" hidden>All results</a>
+            <a href="/standings">Standings</a>
+          </div>
+        </div>
+      </form>
       <div id="accountBar" class="account-bar" hidden>
         <button id="accountToggle" class="account-toggle" type="button" aria-label="Account"
                 aria-controls="accountMenu" aria-expanded="false">
@@ -297,6 +313,7 @@
   <script src="/static/js/game_details.js"></script>
   <script src="/static/js/ui.js?v=29"></script>
   <script src="/static/js/account.js" defer></script>
+  <script src="/static/js/directory_search.js" defer></script>
   <script src="/static/js/pwa.js" defer></script>
 </body>
 </html>

@@ -263,6 +263,8 @@ def parse_games(scoreboard_json: dict, *, football: bool = False, volleyball: bo
                 football_teams[side] = (tid, _football_text(team.get("abbreviation")))
 
             score_raw = c.get("score")
+            if isinstance(score_raw, dict):
+                score_raw = score_raw.get("value", score_raw.get("displayValue"))
             try:
                 score = int(score_raw) if score_raw not in (None, "", " ") else None
             except Exception:
@@ -316,6 +318,8 @@ def parse_games(scoreboard_json: dict, *, football: bool = False, volleyball: bo
         is_tba = isinstance(status_detail, str) and status_detail.strip().lower() == "tba"
 
         if is_tba:
+            start_utc = None
+        if comp.get("timeValid") is False and stype.get("state") == "pre":
             start_utc = None
 
         game = {

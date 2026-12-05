@@ -2459,11 +2459,10 @@ async function checkAndHandleVersionUpdate() {
     // If version changed, force a hard reload with cache busting
     if (localVersion !== remoteVersion && lastCheckedVersion !== remoteVersion) {
       // Trigger hard reload with new version in query string
-      const timeStamp = Date.now();
-      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
-      // Remove any existing v= and t= params, then add fresh ones
-      let reloadUrl = currentUrl.split('?')[0] + `?v=${remoteVersion}&t=${timeStamp}`;
-      window.location.href = reloadUrl;
+      const reloadUrl = new URL(window.location.href);
+      reloadUrl.searchParams.set("v", remoteVersion);
+      reloadUrl.searchParams.set("t", String(Date.now()));
+      window.location.href = reloadUrl.href;
     }
   } catch (err) {
     // Silent fail - don't block app if version check fails
@@ -2516,6 +2515,7 @@ function boot() {
   }
 
   setSport(initialSport);
+  openScheduleGame(new URLSearchParams(window.location.search));
 }
 
 boot();

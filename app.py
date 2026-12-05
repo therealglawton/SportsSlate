@@ -10,6 +10,7 @@ import os
 import re
 import requests
 from routers.accounts import configure_accounts
+from routers.explore import create_explore_router
 from utils.dates import TZ, today_yyyymmdd_eastern
 from services.espn import urls_by_event_id
 from services.build import build_games_for_date
@@ -26,6 +27,7 @@ ACCOUNTS_ENABLED = configure_accounts(app)
 # Version management (read once at startup)
 VERSION_PATH = Path(__file__).with_name("version.txt")
 APP_VERSION = VERSION_PATH.read_text(encoding="utf-8").strip() if VERSION_PATH.exists() else "unknown"
+app.include_router(create_explore_router(APP_VERSION))
 
 # static
 STATIC_DIR = Path(__file__).with_name("static")
@@ -91,7 +93,7 @@ def ui():
     
     # Replace JS src (handles existing ?v=XX)
     html_content = re.sub(
-        r'src="/static/js/(ui|game_details|account|favorites|pwa)\.js(\?v=[^"]*)?',
+        r'src="/static/js/(ui|game_details|account|favorites|pwa|directory_search)\.js(\?v=[^"]*)?',
         lambda match: f'src="/static/js/{match[1]}.js?v={APP_VERSION}',
         html_content
     )
@@ -191,8 +193,11 @@ def team_search(q: str = Query(min_length=2, max_length=80)):
     return search_teams(q)
 
 @app.get("/api/game-details/{sport}/{event_id}")
-def game_details(sport: GameSport, date: Date, event_id: str = PathParam(pattern=r"^[0-9]{1,20}$")):
-    return get_game_details(sport, event_id, date)
+def game_details(
+    sport: GameSport, date: Date, event_id: str = PathParam(pattern=r"^[0-9]{1,20}$"),
+    team: str = Query(default="", pattern=r"^(?:[0-9]{1,20})?$"),
+):
+    return get_game_details(sport, event_id, date, team_id=team)
 
 
 @app.get("/api/torvik/comparison")

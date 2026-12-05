@@ -7,6 +7,35 @@ function gameDetailsTitle(game) {
   return away && home ? away + " at " + home : (game.title || away || home || "Game details");
 }
 
+function gameEntityLink(text, section, sport, id, teamId = "") {
+  if (!/^[0-9]{1,20}$/.test(id ?? "")) return document.createTextNode(text);
+  const link = document.createElement("a");
+  link.className = "game-details-entity-link";
+  link.href = `/${section}/${sport}/${id}`;
+  if (/^[0-9]{1,20}$/.test(teamId)) link.href += "?team=" + teamId;
+  link.textContent = text;
+  return link;
+}
+
+function renderGameDetailsTitle(game, sport) {
+  const title = $("gameDetailsTitle");
+  const away = rankedTeamName(game, "away", game.away_full_name || game.away);
+  const home = rankedTeamName(game, "home", game.home_full_name || game.home);
+  const text = gameDetailsTitle(game);
+  const key = JSON.stringify([sport, text, game.away_team_id, game.home_team_id]);
+  if (title.dataset.teamLinks === key) return;
+  title.dataset.teamLinks = key;
+  if (!away || !home) {
+    title.textContent = text;
+    return;
+  }
+  title.replaceChildren(
+    gameEntityLink(away, "teams", sport, game.away_team_id),
+    " at ",
+    gameEntityLink(home, "teams", sport, game.home_team_id),
+  );
+}
+
 function isGamePregame(game) {
   return game.status_state === "pre" && (!game.status_name || game.status_name === "STATUS_SCHEDULED");
 }
@@ -40,6 +69,17 @@ function wireGameDetails() {
   }
   function close(event) {
     event.preventDefault();
+    const selection = activeGameDetails;
+    if (selection?.teamId) {
+      const schedule = `/teams/${selection.sport}/${selection.teamId}`;
+      const referrer = new URL(document.referrer || "/", window.location.origin);
+      if (referrer.origin === window.location.origin && referrer.pathname === schedule && window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.replace(schedule);
+      }
+      return;
+    }
     dialog.close();
     finish();
   }
@@ -81,22 +121,35 @@ function bindGameDetails(button, sport, date, game) {
   const key = sport + ":" + eventId;
   button.dataset.gameDetailsKey = key;
   button.setAttribute("aria-haspopup", "dialog");
-  button.addEventListener("click", () => {
-    const dialog = $("gameDetails");
-    activeGameDetails = {
-      key, sport, date, eventId, game, plays: null, boxScore: null,
-      matchupPredictor: null, winProbability: null,
-      section: "plays", statsView: "team", loading: false, nextRefreshAt: 0,
-    };
-    renderGameDetails(activeGameDetails, "Loading game details…");
-    if (!dialog.open) {
-      button.focus({ preventScroll: true });
-      dialog.showModal();
-    }
-    syncPollingTimer();
-    refreshGameDetails(true);
-  });
+  button.addEventListener("click", () => openGameDetails({ sport, date, eventId, game, trigger: button }));
   return true;
+}
+
+function openGameDetails({ sport, date, eventId, game, trigger, teamId = "" }) {
+  const dialog = $("gameDetails");
+  activeGameDetails = {
+    key: sport + ":" + eventId, sport, date, eventId, teamId, game, plays: null, boxScore: null,
+    matchupPredictor: null, winProbability: null,
+    section: "plays", statsView: "team", loading: false, nextRefreshAt: 0,
+  };
+  renderGameDetails(activeGameDetails, "Loading game details…");
+  if (!dialog.open) {
+    trigger?.focus({ preventScroll: true });
+    dialog.showModal();
+  }
+  syncPollingTimer();
+  return refreshGameDetails(true);
+}
+
+function openScheduleGame(params) {
+  const sport = params.get("sport");
+  const date = params.get("date") || "";
+  const eventId = params.get("game") || "";
+  const teamId = params.get("team") || "";
+  if ((!GAME_DETAILS_SPORTS.has(sport) && sport !== "mlb")
+      || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+      || !/^[0-9]{1,20}$/.test(eventId) || !/^[0-9]{1,20}$/.test(teamId)) return;
+  return openGameDetails({ sport, date, eventId, teamId, game: { title: "Game details" } });
 }
 
 function addGameDetailsTrigger(card, sport, date, game) {
@@ -128,8 +181,10 @@ async function refreshGameDetails(force = false) {
   selection.nextRefreshAt = startedAt + delay;
 
   try {
+    const params = new URLSearchParams({ date: selection.date });
+    if (selection.teamId) params.set("team", selection.teamId);
     const url = "/api/game-details/" + selection.sport + "/" + encodeURIComponent(selection.eventId)
-      + "?" + new URLSearchParams({ date: selection.date });
+      + "?" + params;
     const data = await fetchScoreData(url);
     if (activeGameDetails !== selection) return;
     selection.receivedReply = true;
@@ -316,7 +371,10 @@ function renderGamePlayerStats(selection) {
     const body = table.createTBody();
     for (const player of group.rows) {
       const row = body.insertRow();
-      gameStatHeading(row, player.name, "row");
+      const name = gameStatHeading(row, player.name, "row");
+      if (player.id) name.replaceChildren(gameEntityLink(
+        player.name, "players", selection.sport, player.id, selection.game[side + "_team_id"],
+      ));
       for (let i = 0; i < group.columns.length; i++) {
         row.insertCell().textContent = player.values[i] ?? "—";
       }
@@ -530,7 +588,7 @@ function renderGamePregame(selection) {
 
 function renderGameDetailsPanels(selection) {
   const pregame = selection.sport !== "wvb" && isGamePregame(selection.game);
-  const showGameSections = !pregame && selection.sport !== "mlb" && selection.sport !== "wvb";
+  const showGameSections = Boolean(selection.game.status_state) && !pregame && selection.sport !== "mlb" && selection.sport !== "wvb";
   const showStats = showGameSections && selection.section === "stats";
   const hasTorvik = selection.sport === "cbb" && selection.game.status_state === "in";
   const showTorvik = hasTorvik && selection.section === "torvik";
@@ -568,7 +626,7 @@ function renderGameDetails(selection, status) {
   const live = game.status_state === "in";
   const final = game.status_name === "STATUS_FINAL" || (game.status_state === "post" && !game.status_name);
   const scheduled = isGamePregame(game);
-  $("gameDetailsTitle").textContent = gameDetailsTitle(game);
+  renderGameDetailsTitle(game, sport);
   if (typeof renderGameFavoriteButtons === "function") renderGameFavoriteButtons(selection);
   $("gameDetailsLeague").textContent = SPORT_LABELS[sport];
   const badge = $("gameDetailsState");
@@ -607,8 +665,9 @@ function renderGameDetails(selection, status) {
       field.appendChild(buildFootballSituation({ ...situation, last_play: "" }, teamNames));
     }
   }
-  $("gameDetailsScore").hidden = scheduled;
-  if (!scheduled) renderGamePeriodScores(selection);
+  const showScore = Boolean(game.status_state) && !scheduled;
+  $("gameDetailsScore").hidden = !showScore;
+  if (showScore) renderGamePeriodScores(selection);
   const liveProbability = $("gameDetailsWinProbability");
   liveProbability.replaceChildren();
   liveProbability.hidden = !live || !selection.winProbability;

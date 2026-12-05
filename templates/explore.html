@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+{% macro logo(src, class_name="team-mark") %}
+  {% if src %}<img class="{{ class_name }}" src="{{ src }}" alt="" loading="lazy" width="28" height="28">{% endif %}
+{% endmacro %}
+{% macro schedule(events) %}
+  <ul class="schedule-list">
+  {% for event in events %}
+    <li class="schedule-row">
+      <span class="schedule-date">{{ event.date }}</span>
+      <div class="schedule-match">
+        <span class="subtle">{{ event.location }}</span>
+        {{ logo(event.opponent.logo) }}
+        {% if event.opponent.id %}<a class="name-link" href="/teams/{{ sport }}/{{ event.opponent.id }}">{{ event.opponent.name }}</a>
+        {% else %}<span>{{ event.opponent.name or "Opponent TBD" }}</span>{% endif %}
+        {% if event.note %}<small class="schedule-note">{{ event.note }}</small>{% endif %}
+      </div>
+      <div class="schedule-status">
+        {% set status = (event.time or "Time TBD") if event.show_time else (event.status or "—") %}
+        {% if event.game_url %}<a href="{{ event.game_url }}" class="name-link schedule-game-link"
+          aria-label="Game details {{ event.location }} {{ event.opponent.name }}, {{ event.date }}, {{ status }}">{{ status }}</a>
+        {% else %}<span>{{ status }}</span>{% endif %}
+      </div>
+    </li>
+  {% endfor %}
+  </ul>
+{% endmacro %}
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>{{ title }} · SportsSlate</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/explore.css?v={{ version }}">
+  <script defer src="/static/js/pwa.js?v={{ version }}"></script>
+</head>
+<body>
+  <div class="explore-wrap">
+    <header class="explore-header">
+      <a href="/ui" class="back-link"><span aria-hidden="true">‹</span> Scoreboard</a>
+      <nav class="explore-nav" aria-label="Explore">
+        <a href="/explore"{% if view in ("explore", "team", "player") %} aria-current="page"{% endif %}>Search</a>
+        <a href="/standings{% if sport is defined %}?sport={{ sport }}{% endif %}"{% if view == "standings" %} aria-current="page"{% endif %}>Standings</a>
+      </nav>
+    </header>
+    <main id="main">
+      {% if view == "explore" %}
+        <h1>Find teams and players</h1>
+        <form action="/explore" class="search-form" role="search">
+          <input id="team-search" type="search" name="q" value="{{ query }}" minlength="2" maxlength="80"
+                 placeholder="Search teams and players" aria-label="Search teams and players" required>
+          <button type="submit">Search</button>
+        </form>
+        {% if results %}
+          {% if results.teams %}
+          <section><h2>Teams</h2>
+            <ul class="directory-list" aria-label="Teams matching {{ query }}">
+            {% for item in results.teams %}
+              <li><a href="/teams/{{ item.sport }}/{{ item.team_id }}"><strong>{{ item.label }}</strong>
+                <span class="subtle">{{ leagues[item.sport] }}</span></a></li>
+            {% endfor %}
+            </ul>
+            {% if results.has_more %}<p class="subtle">Add a sport or more of the team name to narrow the results.</p>{% endif %}
+          </section>
+          {% endif %}
+          {% if results.players %}
+          <section><h2>Players</h2>
+            <ul class="directory-list" aria-label="Players matching {{ query }}">
+            {% for item in results.players %}
+              <li><a href="/players/{{ item.sport }}/{{ item.player_id }}"><strong>{{ item.label }}</strong>
+                <span class="subtle">{{ item.team or leagues[item.sport] }}</span></a></li>
+            {% endfor %}
+            </ul>
+          </section>
+          {% endif %}
+          {% if not results.teams and not results.players %}<p class="empty">No teams or players found for “{{ query }}”.</p>{% endif %}
+          {% if results.unavailable_sports %}<p class="subtle">Some team directories are temporarily unavailable.</p>{% endif %}
+          {% if results.players_unavailable %}<p class="subtle">Player search is temporarily unavailable.</p>{% endif %}
+        {% endif %}
+      {% elif view == "team" %}
+        <div class="entity-heading">
+          {{ logo(data.team.logo, "entity-logo") }}
+          <div><p class="context">{{ leagues[sport] }}</p><h1>{{ title }}</h1>
+            {% if data.team.record or data.team.standing %}<p class="subtle entity-meta">{{ [data.team.record, data.team.standing] | select | join(" · ") }}</p>{% endif %}
+          </div>
+        </div>
+        <nav class="tabs" aria-label="Team sections">
+          <a href="/teams/{{ sport }}/{{ data.team.id }}"{% if tab == "schedule" %} aria-current="page"{% endif %}>Schedule</a>
+          <a href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster"{% if tab == "roster" %} aria-current="page"{% endif %}>Roster</a>
+        </nav>
+        {% if tab == "schedule" %}
+          {% if data.upcoming %}<section><h2>Upcoming</h2>{{ schedule(data.upcoming) }}</section>{% endif %}
+          {% if data.results %}<section><h2>Results</h2>{{ schedule(data.results) }}</section>{% endif %}
+          {% if not data.upcoming and not data.results %}<p class="empty">No schedule is currently available from ESPN.</p>{% endif %}
+        {% else %}
+          {% for group in data.groups %}
+          <section>
+            <h2>{{ group.name }}</h2>
+            <ul class="directory-list roster-list">
+              {% for player in group.players %}
+              <li>
+                {% if player.id %}<a href="/players/{{ sport }}/{{ player.id }}?team={{ data.team.id }}">{% else %}<div>{% endif %}
+                  {% if player.jersey %}<small class="jersey">{{ player.jersey }}</small>{% endif %}
+                  <strong>{{ player.name }}</strong>
+                  <span class="subtle">{{ player.position_short or player.position }}</span>
+                {% if player.id %}</a>{% else %}</div>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% else %}<p class="empty">ESPN doesn’t currently list a roster for this team.</p>{% endfor %}
+        {% endif %}
+      {% elif view == "player" %}
+        <div class="entity-heading">
+          {{ logo(data.headshot, "player-photo") }}
+          <div><p class="context">{{ leagues[sport] }}</p><h1>{{ title }}</h1>
+            <p class="entity-meta">
+              {% if data.team.id %}<a class="name-link" href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster">{{ data.team.name or "Team roster" }}</a>
+              {% elif data.team.name %}{{ data.team.name }}{% endif %}
+              {% if data.position %}<span class="subtle">{{ data.position }}{% if data.jersey %} · #{{ data.jersey }}{% endif %}</span>{% endif %}
+            </p>
+          </div>
+        </div>
+        {% if sport != "wvb" %}
+          {% set player_path = "/players/" ~ sport ~ "/" ~ data.id %}
+          <nav class="tabs" aria-label="Player sections">
+            <a href="{{ player_path }}{% if team_id %}?team={{ team_id }}{% endif %}"{% if tab == "overview" %} aria-current="page"{% endif %}>Overview</a>
+            <a href="{{ player_path }}?tab=games{% if team_id %}&amp;team={{ team_id }}{% endif %}"{% if tab == "games" %} aria-current="page"{% endif %}>Game log</a>
+          </nav>
+        {% endif %}
+        {% if tab == "games" %}
+          {% if recent %}
+            <section><h2>Recent games</h2>
+              <div class="standings-table">
+                <table aria-label="Recent games for {{ title }}">
+                  <thead><tr><th scope="col">Opponent</th><th scope="col">Result</th>{% for column in columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+                  <tbody>
+                    {% for row in recent %}
+                    <tr>
+                      <th scope="row"><small class="subtle log-date">{{ row.date.strftime("%b %-d") }}</small>
+                        {{ row.location }}
+                        {% if row.opponent.id %}<a class="name-link" href="/teams/{{ sport }}/{{ row.opponent.id }}">{{ row.opponent.short_name or row.opponent.name }}</a>
+                        {% else %}{{ row.opponent.name or "—" }}{% endif %}
+                      </th>
+                      <td>{{ row.result or "—" }}</td>{% for value in row["values"] %}<td>{{ value }}</td>{% endfor %}
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          {% else %}<p class="empty">{{ error or "ESPN doesn’t currently list a game log for this player." }}</p>{% endif %}
+        {% else %}
+        {% if data.height or data.weight or data.experience %}
+          <dl class="metrics bio">
+            {% if data.height %}<div><dt>Height</dt><dd>{{ data.height }}</dd></div>{% endif %}
+            {% if data.weight %}<div><dt>Weight</dt><dd>{{ data.weight }}</dd></div>{% endif %}
+            {% if data.experience %}<div><dt>Experience</dt><dd>{{ data.experience }}</dd></div>{% endif %}
+          </dl>
+        {% endif %}
+        {% if data.stats %}
+          <section><h2>{{ data.stats_title }}</h2>
+            <dl class="metrics">{% for item in data.stats %}<div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>{% endfor %}</dl>
+          </section>
+        {% else %}<p class="empty">Season stats aren’t available for this player.</p>{% endif %}
+        {% endif %}
+      {% elif view == "standings" %}
+        <div class="standings-heading">
+          <h1>Standings</h1>
+          {% if data and data.season %}<p class="subtle">{{ data.season }} season</p>{% endif %}
+        </div>
+        <form action="/standings" class="standings-controls">
+          <select name="sport" aria-label="Sport">
+          {% for code, label in leagues.items() %}
+            <option value="{{ code }}"{% if code == sport %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+          </select>
+          {% if sport == "cfb" %}
+            <select name="division" aria-label="Football subdivision">
+              {% for value, name in divisions.items() %}
+              <option value="{{ value }}"{% if division == value %} selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          {% endif %}
+          {% if data and data.groups|length > 1 %}
+            <select name="group" aria-label="Conference or league">
+              <option value="">All groups</option>
+              {% for item in data.groups %}<option value="{{ group_prefix }}{{ item.id }}"{% if group_prefix ~ item.id == group %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+            </select>
+          {% endif %}
+          <button type="submit">Apply</button>
+        </form>
+        {% if error %}<p class="empty">{{ error }}</p>
+        {% elif data.groups %}
+          {% for entry in visible %}
+          <section>
+            <h2>{{ entry.name }}</h2>
+            <div class="standings-table">
+              <table aria-label="{{ entry.name }} standings">
+                <thead><tr><th scope="col">Team</th>{% for column in data.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                {% for row in entry.rows %}
+                  <tr><th scope="row"><a class="name-link standings-team" href="/teams/{{ sport }}/{{ row.team.id }}">
+                    {{ logo(row.team.logo) }}<span>{{ row.team.short_name or row.team.name }}</span>
+                  </a></th>
+                  {% for value in row["values"] %}<td>{{ "—" if value is none or value == "" else value }}</td>{% endfor %}</tr>
+                {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          {% endfor %}
+        {% else %}<p class="empty">No standings are currently available from ESPN.</p>{% endif %}
+      {% else %}
+        <h1>{{ title }}</h1>
+        <p class="empty">{{ error }}</p>
+      {% endif %}
+    </main>
+    <footer class="explore-footer">Data from ESPN</footer>
+  </div>
+</body>
+</html>

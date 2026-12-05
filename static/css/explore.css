@@ -1,0 +1,170 @@
+:root {
+  color-scheme: light;
+  --ink: #111827;
+  --muted: #566276;
+  --line: #e2e8f0;
+  --surface: #f6f8fb;
+  --link: #2453a2;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #fff;
+  color: var(--ink);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: inherit; }
+button, input, select { font: inherit; }
+:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+
+.explore-wrap {
+  max-width: 850px;
+  margin: 0 auto;
+  padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
+           max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+}
+
+.explore-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: clamp(24px, 5vw, 44px);
+}
+
+.back-link, .explore-nav a, .tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.back-link:hover, .explore-nav a:hover, .tabs a:hover, .name-link:hover { color: var(--link); }
+.back-link span { font-size: 1.5rem; line-height: 1; }
+.explore-nav, .tabs { display: flex; gap: clamp(13px, 4vw, 25px); }
+.explore-nav a, .tabs a { border-bottom: 2px solid transparent; }
+.explore-nav a[aria-current], .tabs a[aria-current] { color: var(--ink); border-color: var(--ink); }
+.tabs { margin-top: 20px; border-bottom: 1px solid var(--line); }
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 5vw, 2.75rem);
+  line-height: 1.1;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+
+h2 { margin: 0 0 10px; font-size: 1.05rem; letter-spacing: -.015em; }
+section { margin-top: 26px; }
+.subtle, .context, .empty { color: var(--muted); }
+.context { margin: 0 0 5px; font-size: .82rem; font-weight: 700; }
+.empty { margin: 24px 0; }
+.name-link { text-decoration: underline; text-decoration-color: #a7b3c4; text-underline-offset: 3px; }
+
+.entity-heading { display: flex; align-items: center; gap: clamp(12px, 4vw, 24px); }
+.entity-logo, .player-photo {
+  width: clamp(58px, 13vw, 92px);
+  height: clamp(58px, 13vw, 92px);
+  flex: none;
+  object-fit: contain;
+}
+.player-photo { border-radius: 16px; background: var(--surface); }
+.entity-meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 8px 0 0; }
+.entity-meta:empty { display: none; }
+
+.search-form, .standings-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 0;
+}
+
+.search-form input, .standings-controls select, button {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.search-form input { flex: 1; min-width: 125px; color: var(--ink); background: #fff; }
+.standings-controls select { max-width: 100%; color: var(--ink); background: var(--surface); }
+button { color: #fff; background: var(--ink); font-size: .875rem; font-weight: 700; cursor: pointer; }
+
+.directory-list, .schedule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid var(--line);
+}
+
+.search-form + .directory-list { margin-top: 18px; }
+.directory-list li + li, .schedule-list li + li { border-top: 1px solid var(--line); }
+.directory-list li > * {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 46px;
+  padding: 8px 4px;
+  text-decoration: none;
+}
+.directory-list a:hover { background: var(--surface); }
+.directory-list strong { font-size: .95rem; }
+.directory-list .subtle { margin-inline-start: auto; font-size: .82rem; text-align: right; }
+.jersey { min-width: 24px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.schedule-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(75px, .75fr) minmax(0, 3fr) minmax(65px, auto);
+  align-items: center;
+  gap: 7px 12px;
+  padding: 9px 4px;
+  min-height: 46px;
+  font-size: .875rem;
+}
+.schedule-game-link::after { content: ""; position: absolute; inset: 0; }
+.schedule-row:has(.schedule-game-link):hover { background: var(--surface); }
+.schedule-row:has(.schedule-game-link:focus-visible) { outline: 2px solid #2563eb; outline-offset: -2px; }
+.schedule-match a { position: relative; z-index: 1; }
+
+.schedule-date { color: var(--muted); }
+.schedule-match { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.schedule-note { flex-basis: 100%; color: var(--muted); }
+.schedule-status { text-align: right; font-variant-numeric: tabular-nums; }
+.team-mark { width: 24px; height: 24px; flex: none; object-fit: contain; }
+
+.standings-heading { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.standings-heading p { margin: 0; }
+.standings-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+table { width: 100%; min-width: 320px; border-collapse: collapse; font-size: .875rem; }
+th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
+thead th { background: var(--surface); color: var(--muted); font-size: .75rem; }
+th { text-align: left; }
+td, thead th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tbody tr:last-child > * { border-bottom: 0; }
+.standings-team { display: flex; align-items: center; gap: 7px; min-height: 30px; }
+.log-date { display: block; margin-bottom: 3px; font-weight: 400; }
+
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 1px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; padding: 0; background: var(--line); }
+.metrics > div { background: var(--surface); padding: 12px; }
+.metrics dt { color: var(--muted); font-size: .8rem; }
+.metrics dd { margin: 3px 0 0; font-size: 1.25rem; font-weight: 750; }
+.bio { margin-top: 22px; }
+.bio dd { font-size: .95rem; }
+.explore-footer { margin-top: 34px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: .75rem; }
+
+@media (max-width: 460px) {
+  .schedule-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .schedule-date { grid-column: 1; font-size: .78rem; }
+  .schedule-match { grid-row: 2; }
+  .schedule-status { grid-column: 2; grid-row: 1 / span 2; }
+  th, td { padding: 7px 6px; }
+}
+
+@media (display-mode: standalone) {
+  :where(*) { touch-action: pan-x pan-y; }
+}

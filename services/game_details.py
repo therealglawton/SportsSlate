@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games, period_scores
 from services.espn_analytics import latest_win_probability, matchup_predictor
+from services.explore import FeedUnavailable, get_scheduled_event
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import snapshots
@@ -160,13 +161,16 @@ def _player_stats(boxscore: dict, side_by_id: dict, sport: GameSport | None = No
                         if player_id in seen_skaters:
                             continue
                         seen_skaters.add(player_id)
-                    rows.append({
+                    player = {
                         "name": name,
                         "values": [
                             str(values[index]) if index < len(values) and values[index] not in (None, "") else None
                             for index in order
                         ],
-                    })
+                    }
+                    if athlete.get("id"):
+                        player["id"] = str(athlete["id"])
+                    rows.append(player)
             if rows:
                 players[side].append({"name": title, "columns": columns, "rows": rows})
     return players
@@ -183,10 +187,25 @@ def _fetch_pregame_details(sport: GameSport, event_id: str, competitors: list[di
     }
 
 
-def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
+def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_id: str = "") -> dict:
     date_key = game_date.strftime("%Y%m%d")
-    scoreboard = get_mlb_scoreboard_snapshot(date_key) if sport == "mlb" else get_scoreboard_snapshot(date_key, sport)
-    raw = next((event for event in scoreboard.data["events"] if str(event.get("id")) == event_id), None)
+    scoreboard_error = None
+    try:
+        scoreboard = get_mlb_scoreboard_snapshot(date_key) if sport == "mlb" else get_scoreboard_snapshot(date_key, sport)
+    except (HTTPException, requests.RequestException) as exc:
+        if not team_id:
+            raise
+        scoreboard_error = exc
+        scoreboard = None
+    raw = next((event for event in scoreboard.data["events"] if str(event.get("id")) == event_id), None) if scoreboard else None
+    snapshot = scoreboard.metadata() if raw else None
+    if not raw and team_id:
+        try:
+            raw = get_scheduled_event(sport, team_id, event_id, game_date)
+        except FeedUnavailable as exc:
+            raise HTTPException(status_code=502, detail="The team schedule is temporarily unavailable.") from exc
+    if not raw and scoreboard_error:
+        raise scoreboard_error
     games = parse_games({"events": [raw]}, football=sport in ("nfl", "cfb"), volleyball=sport == "wvb") if raw else []
     if not games:
         raise HTTPException(status_code=404, detail="That game is unavailable on the selected date.")
@@ -215,11 +234,11 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date) -> dict:
     state = game["status_state"]
     response = {
         "game": game, "plays": None, "box_score": None, "matchup_predictor": None, "win_probability": None,
-        "summary_stale": False, "snapshot": scoreboard.metadata(),
+        "summary_stale": False, "snapshot": snapshot,
     }
     if sport == "wvb":
         return response
-    if is_pregame(status_type) and not scoreboard.stale:
+    if is_pregame(status_type) and not (snapshot or {}).get("stale"):
         try:
             if sport == "mlb":
                 details = get_mlb_game_summary(event_id, ttl=60) or {}
