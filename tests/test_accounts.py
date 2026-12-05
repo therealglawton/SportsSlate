@@ -69,6 +69,9 @@ class AccountTests(unittest.TestCase):
             self.assertEqual({(item["sport"], item["team_id"]) for item in stored.json()["favorites"]},
                              {("cfb", "130"), ("cbb", "130"), ("nhl", "")})
             self.assertEqual(different_user.get("/favorites").json(), {"favorites": []})
+            stale_account = {**origin, "X-SportsSlate-Account": token_hash("first-user")}
+            self.assertEqual(different_user.get("/favorites", headers=stale_account).status_code, 409)
+            self.assertEqual(different_user.put("/favorites", headers=stale_account, json=league).status_code, 409)
             self.assertEqual(other_browser.put("/favorites", headers=origin, json={
                 **college_team, "saved": False,
             }).status_code, 200)

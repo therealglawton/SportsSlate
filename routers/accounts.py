@@ -85,7 +85,7 @@ def create_account_app(
             raise HTTPException(401, "Sign in to manage your account", headers=PRIVATE_HEADERS)
         return account["google_sub"]
 
-    def require_preferences_account(request: Request):
+    def require_matching_account(request: Request):
         google_sub = require_account(request)
         expected = request.headers.get("x-sportsslate-account")
         if expected is not None and expected != token_hash(google_sub):
@@ -130,7 +130,7 @@ def create_account_app(
 
     @account_app.get("/preferences")
     def preferences(request: Request):
-        google_sub = require_preferences_account(request)
+        google_sub = require_matching_account(request)
         try:
             saved = store.get_preferences(google_sub)
         except SQLAlchemyError as exc:
@@ -141,7 +141,7 @@ def create_account_app(
     @account_app.patch("/preferences")
     def change_preferences(request: Request, change: PreferenceChange, initialize: bool = False):
         check_origin(request)
-        google_sub = require_preferences_account(request)
+        google_sub = require_matching_account(request)
         try:
             saved = store.set_preferences(google_sub, change.model_dump(exclude_none=True), initialize=initialize)
         except SQLAlchemyError as exc:
@@ -151,7 +151,7 @@ def create_account_app(
 
     @account_app.get("/favorites")
     def favorites(request: Request):
-        google_sub = require_account(request)
+        google_sub = require_matching_account(request)
         try:
             items = store.list_favorites(google_sub)
         except SQLAlchemyError as exc:
@@ -162,7 +162,7 @@ def create_account_app(
     @account_app.put("/favorites")
     def change_favorite(request: Request, change: FavoriteChange):
         check_origin(request)
-        google_sub = require_account(request)
+        google_sub = require_matching_account(request)
         label = change.label.strip() if change.team_id else ""
         if change.saved and change.team_id and (not label or change.sport == "pga"):
             raise HTTPException(422, "A supported team name is required", headers=PRIVATE_HEADERS)

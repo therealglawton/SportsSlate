@@ -2,25 +2,62 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Path as PathParam, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from services.explore import (
-    FOOTBALL_DIVISIONS, ExploreSport, FeedUnavailable, LEAGUES, get_player, get_player_log, get_standings, get_team,
+    FOOTBALL_DIVISIONS, WILD_CARD_FIRST_SEED, ExploreSport, FeedUnavailable, LEAGUES,
+    get_player, get_player_log, get_standings, get_team,
 )
 from services.directory_search import search_directory
 
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parents[1] / "templates"))
 ID_PATTERN = r"^[0-9]{1,20}$"
+STANDINGS_LEAGUES = {sport: label for sport, label in LEAGUES.items() if sport != "wvb"}
 
 
-def create_explore_router(version: str) -> APIRouter:
+def pro_standings_filters(sport: str, groups: list[dict], conference, division, legacy_id: str) -> dict | None:
+    conferences = {}
+    divisions = {}
+    for entry in groups:
+        parent = entry.get("conference")
+        if not parent:
+            continue
+        conferences[parent["key"]] = parent
+        if entry.get("division_key"):
+            item = divisions.setdefault(entry["division_key"], {"label": entry["division_name"], "conferences": []})
+            item["conferences"].append(parent["key"])
+    if not conferences:
+        return None
+    if conference is None and division is None and legacy_id:
+        parent = next((item for item in conferences.values() if item["id"] == legacy_id), None)
+        child = next((entry for entry in groups if entry["id"] == legacy_id and entry.get("division_key")), None)
+        if parent:
+            conference = parent["key"]
+        elif child:
+            conference, division = child["conference"]["key"], child["division_key"]
+    conference = conference if conference in conferences else ""
+    if division not in divisions or (conference and conference not in divisions[division]["conferences"]):
+        division = ""
+    return {
+        "conference": conference, "division": division,
+        "conferences": conferences, "divisions": divisions,
+        "conference_parameter": "league" if sport == "mlb" else "conference",
+        "division_parameter": "mlb_division" if sport == "mlb" else "pro_division",
+        "conference_label": "League" if sport == "mlb" else "Conference",
+    }
+
+
+def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
     router = APIRouter(default_response_class=HTMLResponse)
 
     def page(request: Request, view: str, *, status: int = 200, **context):
         return TEMPLATES.TemplateResponse(
-            request, "explore.html", {"view": view, "version": version, "leagues": LEAGUES, **context},
+            request, "explore.html", {
+                "view": view, "version": version, "leagues": LEAGUES, "standings_leagues": STANDINGS_LEAGUES,
+                "accounts_enabled": accounts_enabled, **context,
+            },
             status_code=status, headers={"Cache-Control": "no-cache"},
         )
 
@@ -50,18 +87,35 @@ def create_explore_router(version: str) -> APIRouter:
     def standings(
         request: Request, sport: ExploreSport = "nfl", division: Literal["fbs", "fcs", "d2", "d3"] = "fbs",
         group: str = Query(default="", max_length=50),
+        league: Literal["", "al", "nl"] | None = None,
+        mlb_division: Literal["", "east", "central", "west"] | None = None,
+        conference: Literal["", "afc", "nfc", "east", "west"] | None = None,
+        pro_division: str | None = Query(default=None, max_length=24),
+        view: Literal["division", "wild-card"] = "division",
     ):
+        if sport not in STANDINGS_LEAGUES:
+            return RedirectResponse("/standings")
+        if sport != "cfb":
+            division = "fbs"
+        group_prefix = f"{sport}/{division}/"
+        if sport == "mlb":
+            conference, pro_division = league, mlb_division
+        supports_wild_card = sport in WILD_CARD_FIRST_SEED
+        wild_card = supports_wild_card and view == "wild-card"
         try:
-            data = get_standings(sport, division)
+            data = get_standings(sport, division, wild_card=True) if wild_card else get_standings(sport, division)
         except FeedUnavailable:
             return page(request, "standings", status=502, title="Standings", sport=sport, division=division,
                         divisions=FOOTBALL_DIVISIONS, group=group, data=None,
-                        error="Standings are temporarily unavailable. Try again in a moment.")
-        group_prefix = f"{sport}/{division}/"
-        selected = next((entry for entry in data["groups"] if group_prefix + entry["id"] == group), None)
-        visible = [selected] if selected else data["groups"]
+                        error="Standings are temporarily unavailable. Try again in a moment.",
+                        supports_wild_card=supports_wild_card, wild_card=wild_card)
+        legacy_id = group.removeprefix(group_prefix) if group.startswith(group_prefix) else ""
+        hierarchy = pro_standings_filters(sport, data["groups"], conference, pro_division, legacy_id)
+        if not any(group == group_prefix + entry["id"] for entry in data["groups"]):
+            group = ""
         return page(request, "standings", title="Standings", sport=sport, division=division,
-                    divisions=FOOTBALL_DIVISIONS, group=group, group_prefix=group_prefix, data=data, visible=visible)
+                    divisions=FOOTBALL_DIVISIONS, group=group, group_prefix=group_prefix, data=data, hierarchy=hierarchy,
+                    supports_wild_card=supports_wild_card, wild_card=wild_card)
 
     @router.get("/teams/{sport}/{team_id}", include_in_schema=False)
     def team(
@@ -75,7 +129,7 @@ def create_explore_router(version: str) -> APIRouter:
                         error="This team’s information is temporarily unavailable.")
         if not data:
             return page(request, "error", status=404, title="Team unavailable",
-                        error="ESPN didn’t return information for this team.")
+                        error="No information is available for this team.")
         return page(request, "team", title=data["team"]["name"], sport=sport, data=data, tab=tab)
 
     @router.get("/players/{sport}/{player_id}", include_in_schema=False)
@@ -83,6 +137,7 @@ def create_explore_router(version: str) -> APIRouter:
         request: Request, sport: ExploreSport, player_id: str = PathParam(pattern=ID_PATTERN),
         team: str = Query(default="", pattern=r"^(?:[0-9]{1,20})?$"),
         tab: Literal["overview", "games"] = "overview",
+        from_roster: bool = False,
     ):
         try:
             data = get_player(sport, player_id, team)
@@ -91,7 +146,7 @@ def create_explore_router(version: str) -> APIRouter:
                         error="This player’s information is temporarily unavailable.")
         if not data:
             return page(request, "error", status=404, title="Player unavailable",
-                        error="ESPN didn’t return a profile for this player.")
+                        error="No profile is available for this player.")
         columns, recent, error = [], [], ""
         if tab == "games":
             try:
@@ -99,6 +154,6 @@ def create_explore_router(version: str) -> APIRouter:
             except FeedUnavailable:
                 error = "The game log is temporarily unavailable."
         return page(request, "player", title=data["name"], sport=sport, data=data, tab=tab,
-                    team_id=team, columns=columns, recent=recent, error=error)
+                    team_id=team, from_roster=from_roster, columns=columns, recent=recent, error=error)
 
     return router

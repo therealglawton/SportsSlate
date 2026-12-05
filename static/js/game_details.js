@@ -511,9 +511,9 @@ function renderGamePregameOdds(container, selection) {
   const title = document.createElement("h3");
   title.textContent = "Betting lines";
   headerBlock.appendChild(title);
-  if (odds) {
+  if (odds?.provider) {
     const source = document.createElement("span");
-    source.textContent = odds.provider ? odds.provider + " via ESPN" : "ESPN";
+    source.textContent = odds.provider;
     headerBlock.appendChild(source);
   }
   section.appendChild(headerBlock);

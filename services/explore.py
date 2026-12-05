@@ -21,11 +21,20 @@ FOOTBALL_GROUPS = {"fbs": 80, "fcs": 81, "d2": 57, "d3": 58}
 STANDINGS_COLUMNS = {
     "nfl": (("wins", "W"), ("losses", "L"), ("ties", "T"), ("winPercent", "PCT"), ("streak", "STRK")),
     "nba": (("wins", "W"), ("losses", "L"), ("winPercent", "PCT"), ("gamesBehind", "GB"), ("streak", "STRK")),
-    "mlb": (("wins", "W"), ("losses", "L"), ("winPercent", "PCT"), ("gamesBehind", "GB"), ("streak", "STRK")),
+    "mlb": (("wins", "W"), ("losses", "L"), ("winPercent", "PCT"), ("divisionGamesBehind", "GB"), ("streak", "STRK")),
     "nhl": (("wins", "W"), ("losses", "L"), ("otLosses", "OTL"), ("points", "PTS"), ("streak", "STRK")),
-    "wvb": (("wins", "W"), ("losses", "L"), ("winPercent", "PCT")),
 }
 COLLEGE_COLUMNS = (("conference", "CONF"), ("overall", "OVERALL"), ("streak", "STRK"))
+PRO_CONFERENCES = {
+    "American League": ("al", "American League"),
+    "National League": ("nl", "National League"),
+    "American Football Conference": ("afc", "AFC"),
+    "National Football Conference": ("nfc", "NFC"),
+    "Eastern Conference": ("east", "Eastern Conference"),
+    "Western Conference": ("west", "Western Conference"),
+}
+WILD_CARD_FIRST_SEED = {"mlb": 4, "nfl": 5}
+WILD_CARD_SPOTS = 3
 logger = logging.getLogger(__name__)
 
 
@@ -289,17 +298,134 @@ def get_player_log(sport: ExploreSport, player: dict) -> tuple[list[str], list[d
     return [labels[index] for index in columns], recent
 
 
-def get_standings(sport: ExploreSport, division: str) -> dict:
+def _record_percentage(record) -> float | None:
+    match = re.fullmatch(r"(\d+)[–-](\d+)(?:[–-](\d+))?", str(record))
+    if not match:
+        return None
+    wins, losses, ties = (int(value or 0) for value in match.groups())
+    games = wins + losses + ties
+    return (wins + ties / 2) / games if games else 0
+
+
+def _standing_number(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _standing_sort_value(key: str, stats: dict):
+    value = stats.get(key)
+    if key in ("conference", "overall"):
+        return _record_percentage(value)
+    if key == "streak":
+        streak = re.fullmatch(r"([WLT])(\d+)", str(value).upper())
+        if streak:
+            return int(streak[2]) * {"W": 1, "L": -1, "T": 0}[streak[1]]
+        return None
+    if key in ("gamesBehind", "divisionGamesBehind") and value in ("-", "—"):
+        return 0
+    if key == "winPercent" and stats.get("wins") is not None and stats.get("losses") is not None:
+        wins, losses, ties = (_standing_number(stats.get(name)) for name in ("wins", "losses", "ties"))
+        if wins is not None and losses is not None:
+            ties = ties or 0
+            games = wins + losses + ties
+            return (wins + ties / 2) / games if games else 0
+    return _standing_number(value)
+
+
+def _standing_rank(sport: ExploreSport, stats: dict, primary: str) -> tuple:
+    def descending(key):
+        value = _standing_sort_value(key, stats)
+        return float("inf") if value is None else -value
+
+    rank = descending(primary)
+    if sport == "nhl":
+        games_played = _standing_number(stats.get("gamesPlayed"))
+        return (rank, games_played if games_played is not None else float("inf"),
+                descending("regWins"), descending("rotWins"), descending("wins"))
+    if primary == "conference":
+        return rank, descending("overall")
+    return (rank,)
+
+
+def _wild_card_tables(sport: ExploreSport, groups: list[dict]) -> tuple[list[dict], list[str]]:
+    first_seed = WILD_CARD_FIRST_SEED[sport]
+    cutoff_seed = first_seed + WILD_CARD_SPOTS - 1
+    by_conference = {}
+    for group in groups:
+        conference = group.get("conference")
+        if not conference:
+            continue
+        table = by_conference.setdefault(conference["key"], {
+            "id": conference["id"], "name": conference["label"], "conference": conference, "teams": {},
+        })
+        for row in group["rows"]:
+            if row["seed"] is not None:
+                table["teams"].setdefault(row["seed"], []).append({**row, "division": group["name"]})
+
+    tables = []
+    for table in by_conference.values():
+        teams = table.pop("teams")
+        if any(len(rows) != 1 for rows in teams.values()) or not all(
+            seed in teams for seed in range(first_seed, cutoff_seed + 1)
+        ):
+            continue
+        rows = []
+        cutoff_wins, cutoff_losses = teams[cutoff_seed][0]["sort_values"][:2]
+        leaders = []
+        for seed, (row,) in sorted(teams.items()):
+            if seed < first_seed:
+                leader_columns = 3 if sport == "mlb" else 4
+                leaders.append({
+                    "team": row["team"], "division": row["division"], "seed": seed,
+                    "values": row["values"][:leader_columns],
+                })
+                continue
+            wild_card_rank = seed - first_seed + 1
+            if sport == "mlb":
+                # Baseball's wild-card gap is measured from the last qualifying team.
+                wins, losses = row["sort_values"][:2]
+                gap = None
+                gap_label = None
+                if None not in (cutoff_wins, cutoff_losses, wins, losses):
+                    gap = (cutoff_wins - wins + losses - cutoff_losses) / 2
+                    gap_label = f"+{-gap:g}" if gap < 0 else f"{gap:g}" if gap > 0 else "-"
+                values, sort_values = row["values"][:3], row["sort_values"][:3]
+                values.append(gap_label)
+                sort_values.append(gap)
+            else:
+                values, sort_values = row["values"][:4], row["sort_values"][:4]
+            rows.append({
+                "team": row["team"], "values": [wild_card_rank, *values], "sort_values": [wild_card_rank, *sort_values],
+                "in_wild_card": seed <= cutoff_seed,
+            })
+        tables.append({**table, "leaders": leaders, "rows": rows})
+    columns = ["WC", "W", "L", "PCT", "WC GB"] if sport == "mlb" else ["WC", "W", "L", "T", "PCT"]
+    return tables, columns
+
+
+def get_standings(sport: ExploreSport, division: str, *, wild_card: bool = False) -> dict:
     group_key = FOOTBALL_GROUPS[division] if sport == "cfb" else 50 if sport == "cbb" else None
     query = {"group": group_key} if group_key else {}
+    if sport in STANDINGS_COLUMNS:
+        query["level"] = 3
     url = f"https://site.api.espn.com/apis/v2/sports/{_sport_path(sport)}/standings"
     payload = _feed(url, ttl=300, **query) or {}
     columns = STANDINGS_COLUMNS.get(sport, COLLEGE_COLUMNS)
+    primary = "points" if sport == "nhl" else "winPercent" if sport in STANDINGS_COLUMNS else "conference"
     groups = []
+    table_seasons = set()
 
-    def visit(node):
-        entries = (node.get("standings") or {}).get("entries") or []
+    def visit(node, conference=None):
+        standings = node.get("standings") or {}
+        entries = standings.get("entries") or []
         rows = []
+        group_id = str(node.get("id") or len(groups))
+        group_name = node.get("name") or LEAGUES[sport]
+        if sport in STANDINGS_COLUMNS and group_name in PRO_CONFERENCES and node.get("children"):
+            key, label = PRO_CONFERENCES[group_name]
+            conference = {"id": group_id, "key": key, "label": label}
         for entry in entries:
             team = _team(entry.get("team") or {})
             if not team["id"] or not team["name"]:
@@ -315,13 +441,49 @@ def get_standings(sport: ExploreSport, division: str) -> dict:
                     stats.setdefault(name, value)
             if not stats.get("overall") and stats.get("wins") is not None and stats.get("losses") is not None:
                 stats["overall"] = f"{stats['wins']}–{stats['losses']}"
-            rows.append({"team": team, "values": [stats.get(key) for key, _ in columns]})
+            if sport == "mlb" and "divisionGamesBehind" not in stats:
+                stats["divisionGamesBehind"] = stats.get("gamesBehind")
+            row = {
+                "team": team, "values": [stats.get(key) for key, _ in columns],
+                "sort_values": [_standing_sort_value(key, stats) for key, _ in columns],
+                "rank": _standing_rank(sport, stats, primary),
+            }
+            if wild_card:
+                seed = _standing_number(stats.get("playoffSeed"))
+                row["seed"] = int(seed) if seed is not None and seed > 0 and seed.is_integer() else None
+            rows.append(row)
         if rows:
-            groups.append({"id": str(node.get("id") or len(groups)), "name": node.get("name") or LEAGUES[sport], "rows": rows})
+            rows.sort(key=lambda row: row.pop("rank"))
+            if standings.get("season"):
+                table_seasons.add(standings["season"])
+            group = {"id": group_id, "name": group_name, "rows": rows}
+            if conference:
+                division_name = group_name.removeprefix(conference["label"] + " ").removesuffix(" Division")
+                group.update(conference=conference, division_name=division_name,
+                             division_key=division_name.lower().replace(" ", "-"))
+                if sport == "nba":
+                    leader_wins, leader_losses = rows[0]["sort_values"][:2]
+                    for row in rows:
+                        wins, losses = row["sort_values"][:2]
+                        if None not in (leader_wins, leader_losses, wins, losses):
+                            gap = (leader_wins - wins + losses - leader_losses) / 2
+                            row["values"][3] = f"{gap:g}" if gap else "-"
+                            row["sort_values"][3] = gap
+            groups.append(group)
         for child in node.get("children") or []:
-            visit(child)
+            visit(child, conference)
 
     visit(payload)
     season = payload.get("season") or {}
+    if len(table_seasons) == 1:
+        year = next(iter(table_seasons))
+        if year != season.get("year"):
+            season = next((item for item in payload.get("seasons") or [] if item.get("year") == year), {"year": year})
+    season_label = season.get("displayName") or season.get("year")
+    if wild_card:
+        groups, labels = _wild_card_tables(sport, groups)
+        return {"groups": groups, "columns": labels, "primary_column": 1,
+                "primary_direction": "ascending", "season": season_label}
     return {"groups": groups, "columns": [label for _, label in columns],
-            "season": season.get("displayName") or season.get("year")}
+            "primary_column": next(index for index, (key, _) in enumerate(columns, 1) if key == primary),
+            "primary_direction": "descending", "season": season_label}

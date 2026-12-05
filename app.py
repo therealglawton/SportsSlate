@@ -27,7 +27,7 @@ ACCOUNTS_ENABLED = configure_accounts(app)
 # Version management (read once at startup)
 VERSION_PATH = Path(__file__).with_name("version.txt")
 APP_VERSION = VERSION_PATH.read_text(encoding="utf-8").strip() if VERSION_PATH.exists() else "unknown"
-app.include_router(create_explore_router(APP_VERSION))
+app.include_router(create_explore_router(APP_VERSION, accounts_enabled=ACCOUNTS_ENABLED))
 
 # static
 STATIC_DIR = Path(__file__).with_name("static")
@@ -93,7 +93,7 @@ def ui():
     
     # Replace JS src (handles existing ?v=XX)
     html_content = re.sub(
-        r'src="/static/js/(ui|game_details|account|favorites|pwa|directory_search)\.js(\?v=[^"]*)?',
+        r'src="/static/js/(ui|game_details|account|favorites|favorites_api|pwa|directory_search)\.js(\?v=[^"]*)?',
         lambda match: f'src="/static/js/{match[1]}.js?v={APP_VERSION}',
         html_content
     )

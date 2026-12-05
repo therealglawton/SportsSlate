@@ -2426,16 +2426,6 @@ html.future .future-cbb-card .meta-row .network {
   }
 
   @media (max-width: 640px) {
-    html {
-      scroll-padding-top: calc(env(safe-area-inset-top) + 64px);
-    }
-
-    .sports-nav {
-      position: sticky;
-      top: env(safe-area-inset-top);
-      z-index: 3;
-    }
-
     .sports-nav button {
       min-height: 44px;
     }

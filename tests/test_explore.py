@@ -129,6 +129,145 @@ class ExploreTests(unittest.TestCase):
             pro = explore.get_standings("nfl", "fbs")
         self.assertEqual(pro["groups"][0]["rows"][0]["values"][:2], ["10", 0])
 
+    def test_standings_ignore_other_league_filters_and_skip_the_volleyball_feed(self):
+        data = {
+            "groups": [
+                {"id": "1", "name": "East", "rows": []},
+                {"id": "2", "name": "West", "rows": []},
+            ],
+            "columns": ["W", "L"],
+            "season": "2026–27",
+        }
+        with patch("routers.explore.get_standings", return_value=data) as standings:
+            removed = self.client.get("/standings?sport=wvb", follow_redirects=False)
+            self.assertEqual(removed.status_code, 307)
+            self.assertEqual(removed.headers["location"], "/standings")
+            standings.assert_not_called()
+            stale = self.client.get("/standings?sport=nba&division=d3&group=cfb%2Fd3%2F145")
+            standings.assert_called_once_with("nba", "fbs")
+            selected = self.client.get("/standings?sport=nba&group=nba%2Ffbs%2F2")
+        self.assertNotIn('value="wvb"', stale.text)
+        self.assertNotIn('name="division"', stale.text)
+        self.assertIn('data-standings-group="nba/fbs/1">', stale.text)
+        self.assertIn('data-standings-group="nba/fbs/2">', stale.text)
+        self.assertIn('data-standings-group="nba/fbs/1" hidden>', selected.text)
+        self.assertIn('data-standings-group="nba/fbs/2">', selected.text)
+
+    def test_mlb_division_tables_rank_by_win_percentage_and_keep_the_league_filter(self):
+        def record(team, wins, losses, gap):
+            return {"team": team, "stats": [
+                {"name": "wins", "displayValue": str(wins)},
+                {"name": "losses", "displayValue": str(losses)},
+                {"name": "gamesBehind", "displayValue": "99"},
+                {"name": "divisionGamesBehind", "displayValue": gap},
+            ]}
+
+        standings = {"season": {"year": 2027}, "children": [
+            {"id": "7", "name": "American League", "children": [{"id": "1", "name": "American League East",
+                "standings": {"season": 2026, "entries": [record(PLATTEVILLE, 9, 9, "3.5"), record(HARDIN_SIMMONS, 9, 2, "-")]}}]},
+            {"id": "8", "name": "National League", "children": [{"id": "4", "name": "National League East",
+                "standings": {"entries": [record(PLATTEVILLE, 8, 3, "-")]}}]},
+        ]}
+        with patch.object(explore, "_feed", return_value=standings) as feed:
+            data = explore.get_standings("mlb", "fbs")
+            response = self.client.get("/standings?sport=mlb&group=mlb%2Ffbs%2F7")
+            independent = self.client.get("/standings?sport=mlb&mlb_division=east")
+            combined = self.client.get("/standings?sport=mlb&league=nl&mlb_division=east")
+        self.assertEqual(feed.call_args.kwargs["level"], 3)
+        self.assertEqual(data["season"], 2026)
+        self.assertEqual(data["groups"][0]["name"], "American League East")
+        self.assertEqual(data["groups"][0]["rows"][0]["team"]["id"], HARDIN_SIMMONS["id"])
+        leader = data["groups"][0]["rows"][0]
+        self.assertEqual(leader["sort_values"][2], 9 / 11)
+        self.assertEqual(leader["sort_values"][3], 0)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('name="league" aria-label="MLB league"', response.text)
+        self.assertIn('name="mlb_division" aria-label="MLB division"', response.text)
+        al_east = 'data-standing-conference="al" data-standing-division="east"'
+        nl_east = 'data-standing-conference="nl" data-standing-division="east"'
+        self.assertIn(al_east + ">", response.text)
+        self.assertIn(nl_east + " hidden>", response.text)
+        self.assertIn(al_east + ">", independent.text)
+        self.assertIn(nl_east + ">", independent.text)
+        self.assertIn(al_east + " hidden>", combined.text)
+        self.assertIn(nl_east + ">", combined.text)
+        self.assertNotIn("Data from ESPN", combined.text)
+
+    def test_pro_conferences_limit_divisions_and_clear_an_incompatible_pair(self):
+        entries = [{"team": PLATTEVILLE, "stats": []}]
+        feed = {"children": [
+            {"id": "5", "name": "Eastern Conference", "children": [
+                {"id": "1", "name": "Atlantic", "standings": {"entries": entries}},
+                {"id": "2", "name": "Central", "standings": {"entries": entries}},
+            ]},
+            {"id": "6", "name": "Western Conference", "children": [
+                {"id": "4", "name": "Pacific", "standings": {"entries": entries}},
+            ]},
+        ]}
+        with patch.object(explore, "_feed", return_value=feed) as mocked:
+            stale = self.client.get("/standings?sport=nba&conference=west&pro_division=atlantic")
+            valid = self.client.get("/standings?sport=nba&conference=east&pro_division=central")
+            legacy = self.client.get("/standings?sport=nba&group=nba%2Ffbs%2F6")
+        self.assertEqual(mocked.call_args.kwargs["level"], 3)
+        east = 'data-standing-conference="east" data-standing-division="atlantic"'
+        central = 'data-standing-conference="east" data-standing-division="central"'
+        west = 'data-standing-conference="west" data-standing-division="pacific"'
+        self.assertIn(east + " hidden>", stale.text)
+        self.assertIn(west + ">", stale.text)
+        self.assertIn(west + ">", legacy.text)
+        self.assertIn(east + " hidden>", valid.text)
+        self.assertIn(central + ">", valid.text)
+
+    def test_wild_card_standings_use_published_seeds_and_mark_the_cutoff(self):
+        def entry(seed, wins, losses):
+            return {"team": {"id": str(seed), "displayName": f"Team {seed}"}, "stats": [
+                {"name": "playoffSeed", "displayValue": str(seed)},
+                {"name": "wins", "displayValue": str(wins)},
+                {"name": "losses", "displayValue": str(losses)},
+                {"name": "ties", "displayValue": "0"},
+            ]}
+
+        # Team 5 and Team 6 have the same record, but the feed gives Team 5 the higher seed.
+        teams = [entry(6, 80, 82), entry(1, 98, 64), entry(7, 77, 85), entry(4, 85, 77), entry(5, 80, 82)]
+        baseball = {"children": [{"id": "7", "name": "American League", "children": [
+            {"id": "1", "name": "American League East", "standings": {"entries": teams}},
+        ]}]}
+        football = {"children": [{"id": "8", "name": "American Football Conference", "children": [
+            {"id": "4", "name": "AFC East", "standings": {"entries": teams}},
+        ]}]}
+        with patch.object(explore, "_feed", side_effect=[baseball, football]):
+            mlb = explore.get_standings("mlb", "fbs", wild_card=True)
+            nfl = self.client.get("/standings?sport=nfl&view=wild-card&conference=afc")
+        rows = mlb["groups"][0]["rows"]
+        self.assertEqual([row["team"]["id"] for row in rows], ["4", "5", "6", "7"])
+        self.assertEqual([(row["seed"], row["division"]) for row in mlb["groups"][0]["leaders"]],
+                         [(1, "American League East")])
+        self.assertEqual([row["values"][-1] for row in rows], ["+5", "-", "-", "3"])
+        self.assertEqual([row["in_wild_card"] for row in rows], [True, True, True, False])
+        self.assertEqual(nfl.status_code, 200)
+        self.assertIn("AFC standings", nfl.text)
+        self.assertIn("AFC division leaders", nfl.text)
+        self.assertIn("/static/js/detail_navigation.js?v=", nfl.text)
+        leaders_html, race_html = nfl.text.split("Wild Card race", 1)
+        self.assertIn('data-detail-parent="standings" href="/teams/nfl/4"', leaders_html)
+        self.assertNotIn('/teams/nfl/4"', race_html)
+        self.assertIn('data-detail-parent="standings" href="/teams/nfl/5"', race_html)
+        self.assertNotIn('name="pro_division"', nfl.text)
+        self.assertEqual(nfl.text.count('class="wild-card-position"'), 3)
+        self.assertIn('aria-sort="ascending"', nfl.text)
+
+    def test_roster_links_carry_back_context_through_player_tabs(self):
+        player = {"id": "123", "displayName": "Test Player"}
+        roster = {"team": PLATTEVILLE, "athletes": [player]}
+        profile = {"athlete": {**player, "team": PLATTEVILLE}}
+        with patch.object(explore, "_feed", side_effect=[roster, profile]):
+            team = self.client.get("/teams/cfb/272?tab=roster")
+            detail = self.client.get("/players/cfb/123?team=272&from_roster=1")
+        self.assertIn('href="/players/cfb/123?team=272&amp;from_roster=1" data-detail-parent="roster"', team.text)
+        self.assertIn("Back to Roster", detail.text)
+        self.assertIn('href="/teams/cfb/272?tab=roster"', detail.text)
+        self.assertIn("tab=games&amp;team=272&amp;from_roster=1", detail.text)
+
     def test_game_log_matches_stat_names_and_links_the_opponent(self):
         athlete = {"id": "123", "displayName": "Test Player", "team": {"id": "17", "displayName": "Lakers"},
                    "statsSummary": {"statistics": [{"name": "points", "shortDisplayName": "PTS", "displayValue": "12"}]}}

@@ -11,7 +11,7 @@
       <div class="schedule-match">
         <span class="subtle">{{ event.location }}</span>
         {{ logo(event.opponent.logo) }}
-        {% if event.opponent.id %}<a class="name-link" href="/teams/{{ sport }}/{{ event.opponent.id }}">{{ event.opponent.name }}</a>
+        {% if event.opponent.id %}<a class="name-link" data-detail-parent="team" href="/teams/{{ sport }}/{{ event.opponent.id }}">{{ event.opponent.name }}</a>
         {% else %}<span>{{ event.opponent.name or "Opponent TBD" }}</span>{% endif %}
         {% if event.note %}<small class="schedule-note">{{ event.note }}</small>{% endif %}
       </div>
@@ -38,6 +38,16 @@
   <script defer src="/static/js/directory_search.js?v={{ version }}"></script>
   {% endif %}
   <script defer src="/static/js/pwa.js?v={{ version }}"></script>
+  {% if view in ("team", "player", "standings") %}
+  <script defer src="/static/js/detail_navigation.js?v={{ version }}"></script>
+  {% endif %}
+  {% if view == "team" and accounts_enabled %}
+  <script defer src="/static/js/favorites_api.js?v={{ version }}"></script>
+  <script defer src="/static/js/team_favorite.js?v={{ version }}"></script>
+  {% endif %}
+  {% if view == "standings" %}
+  <script defer src="/static/js/standings.js?v={{ version }}"></script>
+  {% endif %}
 </head>
 <body>
   <div class="explore-wrap">
@@ -45,10 +55,17 @@
       <a href="/ui" class="back-link"><span aria-hidden="true">‹</span> Scoreboard</a>
       <nav class="explore-nav" aria-label="Explore">
         <a href="/explore"{% if view in ("explore", "team", "player") %} aria-current="page"{% endif %}>Search</a>
-        <a href="/standings{% if sport is defined %}?sport={{ sport }}{% endif %}"{% if view == "standings" %} aria-current="page"{% endif %}>Standings</a>
+        <a href="/standings{% if sport is defined and sport in standings_leagues %}?sport={{ sport }}{% endif %}"{% if view == "standings" %} aria-current="page"{% endif %}>Standings</a>
       </nav>
     </header>
-    <main id="main">
+    <main id="main"{% if view == "team" %} data-detail-team="{{ title }}"{% endif %}>
+      {% if view in ("team", "player") %}
+        {% set roster_back = view == "player" and from_roster and team_id %}
+        <a id="detailBack" class="back-link detail-back"{% if roster_back %}
+           href="/teams/{{ sport }}/{{ team_id }}?tab=roster"{% else %} hidden{% endif %}>
+          <span aria-hidden="true">‹</span><span id="detailBackLabel">{% if roster_back %}Back to Roster{% endif %}</span>
+        </a>
+      {% endif %}
       {% if view == "explore" %}
         <h1>Find teams and players</h1>
         <form id="directorySearch" action="/explore" class="search-form" role="search">
@@ -97,15 +114,25 @@
           <div><p class="context">{{ leagues[sport] }}</p><h1>{{ title }}</h1>
             {% if data.team.record or data.team.standing %}<p class="subtle entity-meta">{{ [data.team.record, data.team.standing] | select | join(" · ") }}</p>{% endif %}
           </div>
+          {% if accounts_enabled %}
+          <button type="button" class="team-favorite" id="teamFavorite" aria-label="Favorite {{ title }}"
+                  aria-pressed="false" data-sport="{{ sport }}" data-team-id="{{ data.team.id }}"
+                  data-label="{{ title }}" disabled>
+            <span data-favorite-star aria-hidden="true">☆</span>
+          </button>
+          {% endif %}
         </div>
+        {% if accounts_enabled %}
+        <p id="teamFavoriteStatus" class="subtle favorite-feedback" role="status" hidden></p>
+        {% endif %}
         <nav class="tabs" aria-label="Team sections">
-          <a href="/teams/{{ sport }}/{{ data.team.id }}"{% if tab == "schedule" %} aria-current="page"{% endif %}>Schedule</a>
-          <a href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster"{% if tab == "roster" %} aria-current="page"{% endif %}>Roster</a>
+          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}"{% if tab == "schedule" %} aria-current="page"{% endif %}>Schedule</a>
+          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster"{% if tab == "roster" %} aria-current="page"{% endif %}>Roster</a>
         </nav>
         {% if tab == "schedule" %}
           {% if data.upcoming %}<section><h2>Upcoming</h2>{{ schedule(data.upcoming) }}</section>{% endif %}
           {% if data.results %}<section><h2>Results</h2>{{ schedule(data.results) }}</section>{% endif %}
-          {% if not data.upcoming and not data.results %}<p class="empty">No schedule is currently available from ESPN.</p>{% endif %}
+          {% if not data.upcoming and not data.results %}<p class="empty">No schedule is currently available.</p>{% endif %}
         {% else %}
           {% for group in data.groups %}
           <section>
@@ -113,7 +140,7 @@
             <ul class="directory-list roster-list">
               {% for player in group.players %}
               <li>
-                {% if player.id %}<a href="/players/{{ sport }}/{{ player.id }}?team={{ data.team.id }}">{% else %}<div>{% endif %}
+                {% if player.id %}<a href="/players/{{ sport }}/{{ player.id }}?team={{ data.team.id }}&amp;from_roster=1" data-detail-parent="roster">{% else %}<div>{% endif %}
                   {% if player.jersey %}<small class="jersey">{{ player.jersey }}</small>{% endif %}
                   <strong>{{ player.name }}</strong>
                   <span class="subtle">{{ player.position_short or player.position }}</span>
@@ -122,7 +149,7 @@
               {% endfor %}
             </ul>
           </section>
-          {% else %}<p class="empty">ESPN doesn’t currently list a roster for this team.</p>{% endfor %}
+          {% else %}<p class="empty">No roster is currently available for this team.</p>{% endfor %}
         {% endif %}
       {% elif view == "player" %}
         <div class="entity-heading">
@@ -137,9 +164,10 @@
         </div>
         {% if sport != "wvb" %}
           {% set player_path = "/players/" ~ sport ~ "/" ~ data.id %}
+          {% set player_context = ("team=" ~ team_id ~ ("&from_roster=1" if from_roster else "")) if team_id else "" %}
           <nav class="tabs" aria-label="Player sections">
-            <a href="{{ player_path }}{% if team_id %}?team={{ team_id }}{% endif %}"{% if tab == "overview" %} aria-current="page"{% endif %}>Overview</a>
-            <a href="{{ player_path }}?tab=games{% if team_id %}&amp;team={{ team_id }}{% endif %}"{% if tab == "games" %} aria-current="page"{% endif %}>Game log</a>
+            <a data-detail-tab href="{{ player_path }}{% if player_context %}?{{ player_context }}{% endif %}"{% if tab == "overview" %} aria-current="page"{% endif %}>Overview</a>
+            <a data-detail-tab href="{{ player_path }}?tab=games{% if player_context %}&amp;{{ player_context }}{% endif %}"{% if tab == "games" %} aria-current="page"{% endif %}>Game log</a>
           </nav>
         {% endif %}
         {% if tab == "games" %}
@@ -163,7 +191,7 @@
                 </table>
               </div>
             </section>
-          {% else %}<p class="empty">{{ error or "ESPN doesn’t currently list a game log for this player." }}</p>{% endif %}
+          {% else %}<p class="empty">{{ error or "No game log is currently available for this player." }}</p>{% endif %}
         {% else %}
         {% if data.height or data.weight or data.experience %}
           <dl class="metrics bio">
@@ -181,11 +209,20 @@
       {% elif view == "standings" %}
         <div class="standings-heading">
           <h1>Standings</h1>
-          {% if data and data.season %}<p class="subtle">{{ data.season }} season</p>{% endif %}
+          {% if data and data.season %}<p class="subtle" id="standingsSeason">{{ data.season }} season</p>{% endif %}
         </div>
-        <form action="/standings" class="standings-controls">
+        {% if supports_wild_card %}
+          {% set conference_query = ("&" ~ hierarchy.conference_parameter ~ "=" ~ hierarchy.conference) if hierarchy and hierarchy.conference else "" %}
+          <nav class="tabs" aria-label="Standings view">
+            <a data-standings-view href="/standings?sport={{ sport }}{{ conference_query }}"{% if not wild_card %} aria-current="page"{% endif %}>Divisions</a>
+            <a data-standings-view href="/standings?sport={{ sport }}&amp;view=wild-card{{ conference_query }}"{% if wild_card %} aria-current="page"{% endif %}>Wild Card</a>
+          </nav>
+        {% endif %}
+        <form action="/standings" class="standings-controls" id="standingsFilters"
+              data-sport="{{ sport }}" data-division="{{ division }}">
+          {% if wild_card %}<input type="hidden" name="view" value="wild-card">{% endif %}
           <select name="sport" aria-label="Sport">
-          {% for code, label in leagues.items() %}
+          {% for code, label in standings_leagues.items() %}
             <option value="{{ code }}"{% if code == sport %} selected{% endif %}>{{ label }}</option>
           {% endfor %}
           </select>
@@ -196,41 +233,108 @@
               {% endfor %}
             </select>
           {% endif %}
-          {% if data and data.groups|length > 1 %}
+          {% if hierarchy %}
+            <select name="{{ hierarchy.conference_parameter }}" aria-label="{{ leagues[sport] }} {{ hierarchy.conference_label | lower }}" data-standing-conference-filter>
+              <option value="">All {{ hierarchy.conference_label | lower }}s</option>
+              {% for key, conference in hierarchy.conferences.items() %}
+                <option value="{{ key }}"{% if key == hierarchy.conference %} selected{% endif %}>{{ conference.label }}</option>
+              {% endfor %}
+            </select>
+            {% if hierarchy.divisions %}
+            <select name="{{ hierarchy.division_parameter }}" aria-label="{{ leagues[sport] }} division" data-standing-division-filter>
+              <option value="">All divisions</option>
+              {% for key, division in hierarchy.divisions.items() %}
+                <option value="{{ key }}" data-conferences="{{ division.conferences | join(' ') }}"{% if key == hierarchy.division %} selected{% endif %}>{{ division.label }}</option>
+              {% endfor %}
+            </select>
+            {% endif %}
+          {% elif data and data.groups|length > 1 %}
             <select name="group" aria-label="Conference or league">
               <option value="">All groups</option>
               {% for item in data.groups %}<option value="{{ group_prefix }}{{ item.id }}"{% if group_prefix ~ item.id == group %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
             </select>
           {% endif %}
-          <button type="submit">Apply</button>
+          <button id="applyStandings" type="submit">Apply</button>
         </form>
+        <p id="standingsLoading" class="empty" role="status" hidden>Loading standings…</p>
+        <div id="standingsResults" data-primary-column="{{ data.primary_column if data and data.primary_column else 0 }}"
+             data-primary-direction="{{ data.primary_direction if data and data.primary_direction else 'descending' }}">
         {% if error %}<p class="empty">{{ error }}</p>
         {% elif data.groups %}
-          {% for entry in visible %}
-          <section>
+          {% if wild_card %}<p class="wild-card-key"><span aria-hidden="true"></span>In a Wild Card spot</p>{% endif %}
+          {% for entry in data.groups %}
+          {% if hierarchy and entry.conference %}
+          <section data-standings-group="{{ group_prefix }}{{ entry.id }}" data-standing-conference="{{ entry.conference.key }}" data-standing-division="{{ entry.division_key }}"{% if (hierarchy.conference and hierarchy.conference != entry.conference.key) or (hierarchy.division and hierarchy.division != entry.division_key) %} hidden{% endif %}>
+          {% else %}
+          <section data-standings-group="{{ group_prefix }}{{ entry.id }}"{% if group and group != group_prefix ~ entry.id %} hidden{% endif %}>
+          {% endif %}
             <h2>{{ entry.name }}</h2>
+            {% if wild_card %}
+              {% if entry.leaders %}
+                <h3 class="playoff-section-heading">Division leaders</h3>
+                <div class="standings-table">
+                  <table class="division-leaders" aria-label="{{ entry.name }} division leaders">
+                    <thead><tr>
+                      <th scope="col">Team</th><th scope="col">Seed</th>
+                      <th scope="col">W</th><th scope="col">L</th>
+                      {% if sport == "nfl" %}<th scope="col">T</th>{% endif %}
+                      <th scope="col">PCT</th>
+                    </tr></thead>
+                    <tbody>
+                      {% for leader in entry.leaders %}
+                      <tr>
+                        <th scope="row">
+                          <a class="name-link standings-team" data-detail-parent="standings" href="/teams/{{ sport }}/{{ leader.team.id }}">
+                            {{ logo(leader.team.logo) }}
+                            <span>{{ leader.team.short_name or leader.team.name }}<small>{{ leader.division }}</small></span>
+                          </a>
+                        </th>
+                        <td>{{ leader.seed }}</td>
+                        {% for value in leader["values"] %}<td>{{ "—" if value is none or value == "" else value }}</td>{% endfor %}
+                      </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              {% endif %}
+              <h3 class="playoff-section-heading">Wild Card race</h3>
+            {% endif %}
             <div class="standings-table">
-              <table aria-label="{{ entry.name }} standings">
-                <thead><tr><th scope="col">Team</th>{% for column in data.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+              {% set sort_labels = {"W": "wins", "L": "losses", "T": "ties", "PCT": "winning percentage", "GB": "games behind", "STRK": "streak", "OTL": "overtime losses", "PTS": "points", "CONF": "conference record", "OVERALL": "overall record", "WC": "wild-card rank", "WC GB": "games behind the wild-card cutoff"} %}
+              <table class="sortable-standings" aria-label="{{ entry.name }} standings">
+                <thead><tr>
+                  <th scope="col"><button type="button" data-sort-column="0" data-sort-direction="ascending" aria-label="Sort by team name">Team</button></th>
+                  {% for column in data.columns %}
+                  <th scope="col"{% if loop.index == data.primary_column %} aria-sort="{{ data.primary_direction or 'descending' }}"{% endif %}>
+                    <button type="button" data-sort-column="{{ loop.index }}"
+                            data-sort-direction="{{ 'ascending' if column in ('L', 'GB', 'OTL', 'WC', 'WC GB') else 'descending' }}"
+                            aria-label="Sort by {{ sort_labels.get(column, column) }}">{{ column }}</button>
+                  </th>
+                  {% endfor %}
+                </tr></thead>
                 <tbody>
                 {% for row in entry.rows %}
-                  <tr><th scope="row"><a class="name-link standings-team" href="/teams/{{ sport }}/{{ row.team.id }}">
+                  <tr data-standing-order="{{ loop.index0 }}"{% if row.in_wild_card %} class="wild-card-position"{% endif %}><th scope="row" data-sort-value="{{ row.team.short_name or row.team.name }}"><a class="name-link standings-team" data-detail-parent="standings" href="/teams/{{ sport }}/{{ row.team.id }}">
                     {{ logo(row.team.logo) }}<span>{{ row.team.short_name or row.team.name }}</span>
                   </a></th>
-                  {% for value in row["values"] %}<td>{{ "—" if value is none or value == "" else value }}</td>{% endfor %}</tr>
+                  {% for value in row["values"] %}
+                    {% set sort_value = row.sort_values[loop.index0] %}
+                    <td{% if sort_value is not none %} data-sort-value="{{ sort_value }}"{% endif %}{% if wild_card and loop.first and row.in_wild_card %} aria-label="{{ value }}, in a Wild Card spot"{% endif %}>{{ "—" if value is none or value == "" else value }}</td>
+                  {% endfor %}
+                  </tr>
                 {% endfor %}
                 </tbody>
               </table>
             </div>
           </section>
           {% endfor %}
-        {% else %}<p class="empty">No standings are currently available from ESPN.</p>{% endif %}
+        {% else %}<p class="empty">{{ "No Wild Card seeds are currently available." if wild_card else "No standings are currently available." }}</p>{% endif %}
+        </div>
       {% else %}
         <h1>{{ title }}</h1>
         <p class="empty">{{ error }}</p>
       {% endif %}
     </main>
-    <footer class="explore-footer">Data from ESPN</footer>
   </div>
 </body>
 </html>

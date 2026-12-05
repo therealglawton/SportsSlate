@@ -26,6 +26,15 @@ function favoriteLeagueMatches(sport, terms) {
 }
 
 function wireFavoriteSearch() {
+  favoritesChannel?.addEventListener("message", ({ data }) => {
+    if (!favoriteState.account?.id || data?.accountId !== favoriteState.account.id || !data.item || !favoriteState.items) return;
+    applyAccountFavorite(data.item);
+    renderFavoriteManager();
+    if (activeGameDetails) renderGameFavoriteButtons(activeGameDetails);
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && favoriteState.account) loadAccountFavorites();
+  });
   const input = $("favoriteSearch");
   input?.addEventListener("input", () => {
     cancelFavoriteSearch();
@@ -95,12 +104,6 @@ function setFavoritesAccount(user) {
   if (user) loadAccountFavorites();
 }
 
-async function requestFavorites(options = {}) {
-  const response = await fetch("/api/account/favorites", { cache: "no-store", ...options });
-  if (!response.ok) throw new Error("Could not access favorites");
-  return response.json();
-}
-
 async function loadAccountFavorites() {
   const account = favoriteState.account;
   if (!account) return;
@@ -108,7 +111,7 @@ async function loadAccountFavorites() {
   renderFavoriteManager();
   setFavoriteStatus("");
   try {
-    const { favorites } = await requestFavorites();
+    const { favorites } = await requestFavorites(account);
     if (favoriteState.account !== account) return;
     favoriteState.items = new Map(favorites.map((item) => [favoriteKey(item), item]));
   } catch {
@@ -221,15 +224,10 @@ async function saveAccountFavorite(item) {
     if (button.dataset.favoriteKey === key) button.disabled = true;
   });
   try {
-    const updated = await requestFavorites({
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...item, saved }),
-    });
+    const updated = await writeAccountFavorite(account, item, saved);
     if (favoriteState.account !== account) return;
-    if (updated.saved) favoriteState.items.set(key, { sport: updated.sport, team_id: updated.team_id, label: updated.label });
-    else favoriteState.items.delete(key);
-    if (state.sport === "favorites") loadGames();
+    applyAccountFavorite(updated);
+    publishFavoriteChange(account, updated);
   } catch {
     if (favoriteState.account === account) setFavoriteStatus("Couldn’t save favorite. Please try again.");
   } finally {
@@ -239,4 +237,11 @@ async function saveAccountFavorite(item) {
       if (activeGameDetails) renderGameFavoriteButtons(activeGameDetails);
     }
   }
+}
+
+function applyAccountFavorite(updated) {
+  const key = favoriteKey(updated);
+  if (updated.saved) favoriteState.items.set(key, { sport: updated.sport, team_id: updated.team_id, label: updated.label });
+  else favoriteState.items.delete(key);
+  if (state.sport === "favorites") loadGames();
 }
