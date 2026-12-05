@@ -114,6 +114,41 @@ function loadUi() {
   return context;
 }
 
+test("college basketball rows pair each team with its own actual or projected score", () => {
+  const context = loadUi();
+  const parsed = vm.runInContext(`
+    function element() {
+      return { children: [], appendChild(child) { this.children.push(child); } };
+    }
+    document.createElement = element;
+    function readCard(game, started) {
+      const card = element();
+      appendCollegeBasketballMatchup(card, game, started);
+      const board = card.children.at(-1);
+      return {
+        projection: card.children.length > 1 ? card.children[0].textContent : null,
+        rows: board.children.map(row => row.children.map(cell => cell.textContent)),
+      };
+    }
+    const game = {
+      away: "Arizona", away_rank: 6, home: "St. John's", home_rank: 15,
+      status_state: "pre", away_score: 0, home_score: 13,
+      kp_found: true, kp_away_pred: 81, kp_home_pred: 86, kp_home_wp: 68,
+    };
+    JSON.stringify([
+      readCard(game, false),
+      readCard({ ...game, status_state: "in" }, true),
+      readCard({ ...game, kp_found: false }, false),
+    ]);
+  `, context);
+
+  assert.deepEqual(JSON.parse(parsed), [
+    { projection: "Projected score · #15 St. John's 68% to win", rows: [["#6 Arizona", "81"], ["#15 St. John's", "86"]] },
+    { projection: null, rows: [["#6 Arizona", "0"], ["#15 St. John's", "13"]] },
+    { projection: null, rows: [["#6 Arizona"], ["#15 St. John's"]] },
+  ]);
+});
+
 test("favorites match either team within its sport and follow leagues independently of hidden tabs", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`

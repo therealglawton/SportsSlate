@@ -810,23 +810,46 @@ function renderFootballLiveCard(card, game) {
   }
 }
 
-function buildMatchupScoreboard(game) {
-  const board = document.createElement("div");
+function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score]) {
+  const board = document.createElement("span");
   board.className = "matchup-scoreboard";
 
-  for (const [side, fallback] of [["away", "Away"], ["home", "Home"]]) {
-    const row = document.createElement("div");
+  for (const [index, side] of ["away", "home"].entries()) {
+    const row = document.createElement("span");
     row.className = "matchup-score-row";
-    const team = document.createElement("div");
+    const team = document.createElement("span");
     team.className = "matchup-score-team";
-    team.textContent = rankedTeamName(game, side) || fallback;
-    const score = document.createElement("strong");
-    score.className = "matchup-score-value";
-    score.textContent = String(game[side + "_score"] ?? "—");
-    row.append(team, score);
+    team.textContent = rankedTeamName(game, side) || (side === "away" ? "Away" : "Home");
+    row.appendChild(team);
+    if (scores) {
+      const score = document.createElement("strong");
+      score.className = "matchup-score-value";
+      score.textContent = String(scores[index] ?? "—");
+      row.appendChild(score);
+    }
     board.appendChild(row);
   }
   return board;
+}
+
+function appendCollegeBasketballMatchup(card, game, started) {
+  if (started) {
+    card.appendChild(buildMatchupScoreboard(game));
+    return;
+  }
+
+  const projected = isGamePregame(game) && game.kp_found &&
+    game.kp_away_pred != null && game.kp_home_pred != null && game.kp_home_wp != null;
+  if (projected) {
+    const prediction = document.createElement("span");
+    prediction.className = "cbb-card-prediction";
+    const homeFavored = game.kp_home_wp >= 50;
+    const winner = rankedTeamName(game, homeFavored ? "home" : "away");
+    prediction.textContent = `Projected score · ${winner} ${fmtPct(winnerWP(game), 0)} to win`;
+    card.appendChild(prediction);
+  }
+  const scores = projected ? [game.kp_away_pred, game.kp_home_pred] : null;
+  card.appendChild(buildMatchupScoreboard(game, scores));
 }
 
 // =====================================================
@@ -1064,6 +1087,7 @@ function renderCards(games) {
   const date = $("datePicker")?.value || todayIsoLocal();
   const futureMode = isFutureMode();
   const isFootball = state.sport === "nfl" || state.sport === "cfb";
+  const isCollegeBasketball = state.sport === "cbb";
   const isVolleyball = state.sport === "wvb";
   const showsLiveScoreboard = state.sport === "nba" || HOCKEY_SPORTS.has(state.sport) || isVolleyball;
   board.innerHTML = "";
@@ -1106,7 +1130,11 @@ function renderCards(games) {
       mainText = fmtPred(g);
     }
 
-    if (showsLiveScoreboard && stateCls !== "upcoming") statusText = g.status_detail || statusText;
+    if (isCollegeBasketball && stateCls === "live" && g.status_detail?.trim()) {
+      statusText = /^live$/i.test(g.status_detail.trim()) ? "Live" : "Live · " + g.status_detail.trim();
+    } else if ((isCollegeBasketball || showsLiveScoreboard) && stateCls !== "upcoming") {
+      statusText = g.status_detail || statusText;
+    }
     card.classList.add(stateCls);
 
     if (isFootball && !futureMode && stateCls === "live") {
@@ -1133,7 +1161,7 @@ function renderCards(games) {
         ? "TBA"
         : (formatLocalTime(g.start_utc) || "TBA");
 
-      if (state.sport === "cbb") {
+      if (isCollegeBasketball) {
         card.classList.add("future-cbb-card");
 
         const head = document.createElement("div");
@@ -1150,27 +1178,6 @@ function renderCards(games) {
         head.appendChild(badge);
         head.appendChild(timeChip);
 
-        const matchupWrap = document.createElement("div");
-        matchupWrap.className = "future-cbb-matchup";
-
-        const awayRow = document.createElement("div");
-        awayRow.className = "future-cbb-team away";
-        awayRow.textContent = rankedTeamName(g, "away") || "Away";
-
-        const sep = document.createElement("div");
-        sep.className = "future-cbb-sep";
-        sep.textContent = "@";
-
-        const homeRow = document.createElement("div");
-        homeRow.className = "future-cbb-team home";
-        homeRow.textContent = rankedTeamName(g, "home") || "Home";
-
-        matchupWrap.appendChild(awayRow);
-        matchupWrap.appendChild(sep);
-        matchupWrap.appendChild(homeRow);
-
-        matchup.replaceChildren(matchupWrap);
-
         const meta = document.createElement("div");
         meta.className = "meta-row";
 
@@ -1180,13 +1187,7 @@ function renderCards(games) {
         meta.append(buildThrillLabel(g), network);
 
         card.appendChild(head);
-        card.appendChild(matchup);
-        if (g.kp_found && isGamePregame(g)) {
-          const projection = document.createElement("div");
-          projection.className = "sub";
-          projection.textContent = fmtPred(g);
-          card.appendChild(projection);
-        }
+        appendCollegeBasketballMatchup(card, g, stateCls !== "upcoming");
         appendPregameSpread(card, state.sport, g);
         card.appendChild(meta);
 
@@ -1228,30 +1229,33 @@ function renderCards(games) {
     status.className = "status";
     status.textContent = statusText;
 
-    const main = document.createElement("div");
-    main.className = "main";
-    main.textContent = mainText;
-
     const footer = document.createElement("div");
     footer.className = "footer";
 
-    if (state.sport === "cbb") footer.appendChild(buildThrillLabel(g));
+    if (isCollegeBasketball) {
+      footer.classList.add("cbb-card-footer");
+      footer.appendChild(buildThrillLabel(g));
+    }
 
     const network = document.createElement("span");
     network.textContent = g.network || "";
     footer.appendChild(network);
 
-    const showScoreboard = stateCls === "final" || (showsLiveScoreboard && stateCls === "live");
-    if (!showScoreboard) {
-      card.appendChild(matchup);
-    }
-    card.appendChild(status);
+    if (isCollegeBasketball) {
+      card.appendChild(status);
+      appendCollegeBasketballMatchup(card, g, stateCls !== "upcoming");
+    } else {
+      const showScoreboard = stateCls === "final" || (showsLiveScoreboard && stateCls === "live");
+      if (!showScoreboard) card.appendChild(matchup);
+      card.appendChild(status);
 
-    if (showScoreboard) {
-      main.replaceChildren(buildMatchupScoreboard(g));
-    }
-    if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
-      card.appendChild(main);
+      if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
+        const main = document.createElement("div");
+        main.className = "main";
+        if (showScoreboard) main.appendChild(buildMatchupScoreboard(g));
+        else main.textContent = mainText;
+        card.appendChild(main);
+      }
     }
     if (isVolleyball || state.sport === "cfb" || state.sport === "mch") appendGameContext(card, g, state.sport);
 
@@ -2260,14 +2264,20 @@ function renderLiveSlate(data) {
       : game.start ? kickoffFormat.format(new Date(game.start)) : "Time TBD";
     header.append(league, context);
 
-    const title = document.createElement("strong");
-    title.className = "live-now-matchup";
-    title.textContent = game.away && game.home
-      ? rankedTeamName(game, "away") + " @ " + rankedTeamName(game, "home")
-      : game.title;
-    card.append(header, title);
+    const isCollegeBasketball = game.sport === "cbb";
+    card.appendChild(header);
+    if (isCollegeBasketball) {
+      appendCollegeBasketballMatchup(card, detailsGame, inProgress || finished);
+    } else {
+      const title = document.createElement("strong");
+      title.className = "live-now-matchup";
+      title.textContent = game.away && game.home
+        ? rankedTeamName(game, "away") + " @ " + rankedTeamName(game, "home")
+        : game.title;
+      card.appendChild(title);
+    }
     if (game.pga_leaders?.length) card.appendChild(buildLivePgaLeaders(game.pga_leaders));
-    if ((inProgress || finished) && game.away_score != null && game.home_score != null) {
+    if (!isCollegeBasketball && (inProgress || finished) && game.away_score != null && game.home_score != null) {
       const score = document.createElement("strong");
       score.className = "live-now-score";
       score.textContent = game.away_score + "–" + game.home_score;
