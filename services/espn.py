@@ -190,17 +190,18 @@ def _football_situation(situation: dict, teams: dict[str, tuple[str, str]], stat
             field_percent = yards
         elif yards <= 50 and abbreviation.casefold() == home_abbr.casefold():
             field_percent = 100 - yards
-    elif not ball_position and (down_distance or "timeout" in play_type):
+    if field_percent is None and (side_and_yards or (not ball_position and (down_distance or "timeout" in play_type))):
         # ESPN's numeric yard line measures from the home goal line.
         yard_line = situation.get("yardLine")
         if isinstance(yard_line, int) and 0 < yard_line < 100:
             field_percent = 100 - yard_line
-            if yard_line == 50:
-                ball_position = "50-yard line"
-            elif yard_line < 50 and home_abbr:
-                ball_position = f"{home_abbr} {yard_line}"
-            elif yard_line > 50 and away_abbr:
-                ball_position = f"{away_abbr} {100 - yard_line}"
+            if not ball_position:
+                if yard_line == 50:
+                    ball_position = "50-yard line"
+                elif yard_line < 50 and home_abbr:
+                    ball_position = f"{home_abbr} {yard_line}"
+                elif yard_line > 50 and away_abbr:
+                    ball_position = f"{away_abbr} {100 - yard_line}"
 
     result = {
         "possession": possession_side,

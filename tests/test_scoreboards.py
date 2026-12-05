@@ -162,6 +162,16 @@ class ScoreboardTests(unittest.TestCase):
                     self.assertNotIn("football_live", final)
         self.assertEqual(upstream.call_args_list, [call("20251115", "nfl"), call("20251115", "cfb")])
 
+    def test_football_maps_ball_spot_with_different_espn_abbreviation(self):
+        event = game("123", "in", situation={
+            "shortDownDistanceText": "2nd & 6", "possessionText": "BUF 34", "yardLine": 34,
+        })
+        event["competitions"][0]["competitors"][0]["team"]["abbreviation"] = "TOL"
+        event["competitions"][0]["competitors"][1]["team"]["abbreviation"] = "BUFF"
+        parsed, = espn.parse_games({"events": [event]}, football=True)
+        self.assertEqual(parsed["football_live"]["ball_position"], "BUF 34")
+        self.assertEqual(parsed["football_live"]["field_percent"], 66)
+
     def test_football_scoring_transitions_replace_the_previous_ball_spot(self):
         for play_type, play_text, action, team in [
             ("Passing Touchdown", "Touchdown", "conversion", "home"),
