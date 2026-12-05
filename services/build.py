@@ -122,6 +122,17 @@ def _attach_conf_fields(out_game: dict, e: dict) -> dict:
     return out_game
 
 
+def get_torvik_home_win_chance(game: dict, day: str) -> float | None:
+    try:
+        projections = fetch_projections(day)
+    except (requests.RequestException, ValueError) as exc:
+        logger.debug("Torvik projections unavailable for %s (%s)", day, type(exc).__name__)
+        return None
+    projection, flipped = _find_kp_match_for_espn_game(game, _kp_by_key(projections), _kp_by_teamset(projections))
+    home_wp = projection.get("HomeWP") if projection else None
+    return 100 - home_wp if flipped and home_wp is not None else home_wp
+
+
 def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb", *, fbs_only: bool = False) -> dict:
     scoreboard = get_scoreboard_snapshot(date_espn, sport, fbs_only=fbs_only)
     football = sport in ("cfb", "nfl")

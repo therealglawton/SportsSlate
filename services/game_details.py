@@ -5,6 +5,7 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
+from services.build import get_torvik_home_win_chance
 from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games, period_scores
 from services.espn_analytics import latest_win_probability, matchup_predictor
 from services.explore import FeedUnavailable, get_scheduled_event
@@ -241,6 +242,8 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
     }
     if sport == "wvb":
         return response
+    if sport == "cbb" and is_pregame(status_type):
+        game["kp_home_wp"] = get_torvik_home_win_chance(game, game_date.isoformat())
     if is_pregame(status_type) and not (snapshot or {}).get("stale"):
         try:
             if sport == "mlb":

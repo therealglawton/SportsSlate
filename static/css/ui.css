@@ -1357,14 +1357,49 @@ html.future td.thrill {
   font-weight: 800;
 }
 
+.game-card .matchup-scoreboard {
+  gap: 0;
+  padding-block: 0;
+}
+
+.game-card .matchup-score-row {
+  min-height: 30px;
+  padding-block: 3px;
+}
+
+.game-card .matchup-score-row + .matchup-score-row {
+  border-top: 1px solid var(--border);
+}
+
+.game-card .matchup-score-team,
 .live-now-matchup {
-  font-size: 17px;
+  font-size: 16px;
+  line-height: 1.25;
+  letter-spacing: normal;
   overflow-wrap: anywhere;
 }
 
-.live-now-score {
-  font-size: 24px;
-  font-variant-numeric: tabular-nums;
+.game-card .matchup-score-team {
+  display: block;
+}
+
+.game-card .matchup-score-team .cfb-team-label {
+  font: inherit;
+  min-width: 0;
+}
+
+.game-card .matchup-score-team .cfb-team-logo {
+  width: 20px;
+  height: 20px;
+}
+
+.game-card .matchup-score-team .football-possession {
+  display: table;
+  margin-top: 3px;
+}
+
+.game-card .matchup-score-value {
+  font-size: 18px;
 }
 
 .live-now-pga-leaders {
@@ -1412,43 +1447,6 @@ html.future td.thrill {
   color: #374151;
   font-size: 13px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.football-scoreboard {
-  display: grid;
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--border);
-  color: inherit;
-  text-decoration: none;
-}
-
-.football-score-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  background: #fff;
-}
-
-.football-score-row .cfb-team-with-logo {
-  min-width: 0;
-}
-
-.football-score-row .cfb-team-label {
-  font-size: 16px;
-  overflow-wrap: anywhere;
-}
-
-.football-score {
-  grid-column: 3;
-  min-width: 2ch;
-  font-size: 24px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -1583,39 +1581,29 @@ html.future td.thrill {
   text-transform: uppercase;
 }
 
-.matchup-scoreboard,
-.mlb-live-board {
+.matchup-scoreboard {
   display: grid;
-  gap: 6px;
   padding: 6px 8px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 10px;
   background: #f9fafb;
 }
 
-.matchup-score-row,
-.mlb-live-row {
+.matchup-score-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.matchup-score-team,
-.mlb-live-team {
-  display: inline-flex;
-  align-items: center;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.01em;
-  color: #111827;
-}
-
-.matchup-score-value,
-.mlb-live-score {
-  font-size: 20px;
+.matchup-score-value {
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+
+.game-card > a:has(> .matchup-scoreboard) {
+  color: inherit;
+  text-decoration: none;
 }
 
 .game-card.final .matchup {
@@ -1644,15 +1632,6 @@ html.future td.thrill {
   font-weight: 800;
   line-height: 1;
   color: #111827;
-  vertical-align: middle;
-}
-
-.mlb-team-with-logo,
-.mlb-live-team-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  line-height: 1;
   vertical-align: middle;
 }
 
@@ -1704,48 +1683,6 @@ html.future td.thrill {
   font-size: 24px;
   font-weight: 900;
   color: #111827;
-}
-
-.mlb-team-with-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.mlb-team-logo {
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-  flex: 0 0 auto;
-}
-
-.mlb-team-with-logo, .mlb-live-team-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.mlb-team-label, .mlb-live-team {
-  line-height: 1;
-  font-size: 18px;
-  font-weight: 900;
-  color: #111827;
-}
-
-.mlb-matchup-sep {
-  color: #111827;
-  font-weight: 900;
-  line-height: 1;
-  vertical-align: middle;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 6px;
-  min-height: 1em;
-}
-
-.mlb-team-label {
-  line-height: 1;
 }
 
 #cardBoard .matchup a {
@@ -1833,39 +1770,6 @@ html.future td.thrill {
   background: #dcfce7;
   color: #166534;
   border: 1px solid #4ade80;
-}
-
-.mlb-live-board {
-  display: grid;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid #fecaca;
-  border-radius: 10px;
-  background: #fff7f7;
-}
-
-.mlb-live-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.mlb-live-team-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.mlb-live-team {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-}
-
-.mlb-live-score {
-  font-size: 20px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
 }
 
 .mlb-live-people {
@@ -2089,11 +1993,21 @@ html.future .future-cbb-time {
   white-space: nowrap;
 }
 
-.cbb-card-prediction {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
+.game-card .matchup-scoreboard-projected {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.matchup-projection-label {
+  padding-block: 5px 2px;
+  color: #1e40af;
+  font-size: 11px;
   font-weight: 700;
+  text-align: right;
+}
+
+.game-card .matchup-scoreboard-projected .matchup-score-value {
+  color: #1e40af;
 }
 
 html.future.cbb #cardBoard {
@@ -2322,20 +2236,6 @@ html.future .future-cbb-card .meta-row .network {
 
   .status  { font-size: 11px; }
   .main    { font-size: 18px; }
-
-  .mlb-live-board {
-    gap: 4px;
-    padding: 4px 6px;
-    border-radius: 8px;
-  }
-
-  .mlb-live-team {
-    font-size: 12px;
-  }
-
-  .mlb-live-score {
-    font-size: 18px;
-  }
 
   .diamond {
     width: 40px;

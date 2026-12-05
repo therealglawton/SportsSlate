@@ -460,35 +460,44 @@ function buildTorvikComparison(selection) {
   const heading = document.createElement("h3");
   heading.textContent = "Torvik team comparison";
   section.appendChild(heading);
+  const { game } = selection;
+  const homeChance = game.kp_home_wp;
+  const hasChance = isGamePregame(game) && Number.isFinite(homeChance) && homeChance >= 0 && homeChance <= 100;
   const metrics = selection.torvikMetrics;
+  const hasMetrics = Boolean(metrics?.away || metrics?.home);
   if (metrics === undefined) selection.torvikRequest ??= loadGameTorvik(selection);
   const note = document.createElement("p");
   note.className = "muted";
-  if (!metrics?.away && !metrics?.home) {
+  if (!hasMetrics) {
     note.textContent = metrics === undefined ? "Loading Torvik ratings…" : "Torvik ratings are unavailable for this matchup.";
     section.appendChild(note);
-    return section;
+    if (!hasChance) return section;
+  } else {
+    note.textContent = metrics.stale
+      ? "Last available national ranks · Tempo #1 is fastest"
+      : "National season ranks · Tempo #1 is fastest";
+    section.appendChild(note);
   }
-
-  note.textContent = metrics.stale
-    ? "Last available national ranks · Tempo #1 is fastest"
-    : "National season ranks · Tempo #1 is fastest";
-  section.appendChild(note);
   const table = document.createElement("table");
   table.className = "game-details-stat-table game-details-team-stats game-details-torvik-table";
-  table.setAttribute("aria-label", "Torvik team metrics");
+  table.setAttribute("aria-label", "Torvik team comparison");
   const header = table.createTHead().insertRow();
-  const { game } = selection;
   gameStatHeading(header, game.away_full_name || game.away || "Away", "col");
   gameStatHeading(header, "Metric", "col");
   gameStatHeading(header, game.home_full_name || game.home || "Home", "col");
   const body = table.createTBody();
-  const rows = [
+  if (hasChance) {
+    const row = body.insertRow();
+    row.insertCell().textContent = fmtPct(100 - homeChance, 0);
+    gameStatHeading(row, "Win chance", "row");
+    row.insertCell().textContent = fmtPct(homeChance, 0);
+  }
+  const rows = hasMetrics ? [
     ["rank", "Torvik overall"],
     ["adj_offense_rank", "Adj. offense"],
     ["adj_defense_rank", "Adj. defense"],
     ["adj_tempo_rank", "Adj. tempo"],
-  ];
+  ] : [];
   for (const [key, label] of rows) {
     const row = body.insertRow();
     const away = metrics.away?.[key];

@@ -118,7 +118,11 @@ test("college basketball rows pair each team with its own actual or projected sc
   const context = loadUi();
   const parsed = vm.runInContext(`
     function element() {
-      return { children: [], appendChild(child) { this.children.push(child); } };
+      return {
+        children: [], classList: { add() {} },
+        appendChild(child) { this.children.push(child); },
+        prepend(child) { this.children.unshift(child); },
+      };
     }
     document.createElement = element;
     function readCard(game, started) {
@@ -126,8 +130,9 @@ test("college basketball rows pair each team with its own actual or projected sc
       appendCollegeBasketballMatchup(card, game, started);
       const board = card.children.at(-1);
       return {
-        projection: card.children.length > 1 ? card.children[0].textContent : null,
-        rows: board.children.map(row => row.children.map(cell => cell.textContent)),
+        projection: board.children.find(child => child.className === "matchup-projection-label")?.textContent ?? null,
+        rows: board.children.filter(child => child.className === "matchup-score-row")
+          .map(row => row.children.map(cell => cell.textContent)),
       };
     }
     const game = {
@@ -138,12 +143,12 @@ test("college basketball rows pair each team with its own actual or projected sc
     JSON.stringify([
       readCard(game, false),
       readCard({ ...game, status_state: "in" }, true),
-      readCard({ ...game, kp_found: false }, false),
+      readCard({ ...game, kp_found: false, kp_home_wp: null }, false),
     ]);
   `, context);
 
   assert.deepEqual(JSON.parse(parsed), [
-    { projection: "Projected score · #15 St. John's 68% to win", rows: [["#6 Arizona", "81"], ["#15 St. John's", "86"]] },
+    { projection: "Projected score", rows: [["#6 Arizona", "81"], ["#15 St. John's", "86"]] },
     { projection: null, rows: [["#6 Arizona", "0"], ["#15 St. John's", "13"]] },
     { projection: null, rows: [["#6 Arizona"], ["#15 St. John's"]] },
   ]);

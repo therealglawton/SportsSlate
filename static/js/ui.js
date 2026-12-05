@@ -9,7 +9,6 @@
 // DOM helper
 // ---------------------
 const $ = (id) => document.getElementById(id);
-const mlbLogoTemplateCache = new Map();
 
 // ---------------------
 // App state (single source of truth)
@@ -653,19 +652,6 @@ function buildThrillLabel(game) {
   return label;
 }
 
-function fmtFinalScoreWithTeams(g) {
-  const awayTeam = String(g.away || "Away");
-  const homeTeam = String(g.home || "Home");
-  const awayScore = g.away_score;
-  const homeScore = g.home_score;
-
-  if (awayScore != null && homeScore != null) {
-    return `${awayTeam} ${awayScore} - ${homeTeam} ${homeScore}`;
-  }
-
-  return g.score || fmtPred(g) || "Final";
-}
-
 function buildFootballTeamWithLogo(teamName, logoUrl) {
   const wrap = document.createElement("span");
   wrap.className = "cfb-team-with-logo";
@@ -776,28 +762,7 @@ function renderFootballLiveCard(card, game) {
     header.appendChild(clock);
   }
 
-  const scoreboard = document.createElement("div");
-  scoreboard.className = "football-scoreboard";
-
-  for (const side of ["away", "home"]) {
-    const row = document.createElement("div");
-    row.className = "football-score-row";
-    row.appendChild(buildFootballTeamWithLogo(game[side], game[side + "_logo"]));
-
-    if (side === live.possession) {
-      const possession = document.createElement("span");
-      possession.className = "football-possession";
-      possession.textContent = "Possession";
-      row.appendChild(possession);
-    }
-
-    const score = document.createElement("strong");
-    score.className = "football-score";
-    score.textContent = String(game[side + "_score"] ?? "—");
-    row.appendChild(score);
-    scoreboard.appendChild(row);
-  }
-  card.append(header, scoreboard);
+  card.append(header, buildMatchupScoreboard(game));
 
   if (live.down_distance || live.ball_position || live.last_play) {
     card.appendChild(buildFootballSituation(live));
@@ -819,7 +784,16 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
     row.className = "matchup-score-row";
     const team = document.createElement("span");
     team.className = "matchup-score-team";
-    team.textContent = rankedTeamName(game, side) || (side === "away" ? "Away" : "Home");
+    const name = rankedTeamName(game, side) || (side === "away" ? "Away" : "Home");
+    const logo = game[side + "_logo"];
+    if (logo) team.appendChild(buildFootballTeamWithLogo(name, logo));
+    else team.textContent = name;
+    if (game.football_live?.possession === side) {
+      const possession = document.createElement("span");
+      possession.className = "football-possession";
+      possession.textContent = "Possession";
+      team.appendChild(possession);
+    }
     row.appendChild(team);
     if (scores) {
       const score = document.createElement("strong");
@@ -839,17 +813,17 @@ function appendCollegeBasketballMatchup(card, game, started) {
   }
 
   const projected = isGamePregame(game) && game.kp_found &&
-    game.kp_away_pred != null && game.kp_home_pred != null && game.kp_home_wp != null;
-  if (projected) {
-    const prediction = document.createElement("span");
-    prediction.className = "cbb-card-prediction";
-    const homeFavored = game.kp_home_wp >= 50;
-    const winner = rankedTeamName(game, homeFavored ? "home" : "away");
-    prediction.textContent = `Projected score · ${winner} ${fmtPct(winnerWP(game), 0)} to win`;
-    card.appendChild(prediction);
-  }
+    game.kp_away_pred != null && game.kp_home_pred != null;
   const scores = projected ? [game.kp_away_pred, game.kp_home_pred] : null;
-  card.appendChild(buildMatchupScoreboard(game, scores));
+  const board = buildMatchupScoreboard(game, scores);
+  if (projected) {
+    board.classList.add("matchup-scoreboard-projected");
+    const label = document.createElement("span");
+    label.className = "matchup-projection-label";
+    label.textContent = "Projected score";
+    board.prepend(label);
+  }
+  card.appendChild(board);
 }
 
 // =====================================================
@@ -1110,24 +1084,19 @@ function renderCards(games) {
     // Default game state classes (used by your existing CSS)
     let stateCls = "upcoming";
     let statusText = formatLocalTime(g.start_utc);
-    let mainText = fmtPred(g);
 
     if (g.status === "final") {
       stateCls = "final";
       statusText = "Final";
-      mainText = fmtFinalScoreWithTeams(g);
     } else if (g.status === "live") {
       stateCls = "live";
       statusText = "LIVE";
-      mainText = fmtPred(g);
     } else if (String(g.status_state || "").toLowerCase() === "post") {
       stateCls = "final";
       statusText = "Final";
-      mainText = fmtFinalScoreWithTeams(g);
     } else if (String(g.status_state || "").toLowerCase() === "in") {
       stateCls = "live";
       statusText = "LIVE";
-      mainText = fmtPred(g);
     }
 
     if (isCollegeBasketball && stateCls === "live" && g.status_detail?.trim()) {
@@ -1141,17 +1110,6 @@ function renderCards(games) {
       renderFootballLiveCard(card, g);
       board.appendChild(card);
       continue;
-    }
-
-    const matchup = document.createElement("div");
-    matchup.className = "matchup";
-
-    const hasTeamLogos = !!(g.away_logo || g.home_logo);
-
-    if (state.sport === "cfb" && hasTeamLogos) {
-      matchup.appendChild(buildCfbMatchupBlock(g));
-    } else {
-      matchup.textContent = rankedTeamName(g, "away") + " @ " + rankedTeamName(g, "home");
     }
 
     // Future games use compact schedule tiles.
@@ -1215,7 +1173,7 @@ function renderCards(games) {
       meta.appendChild(network);
 
       card.appendChild(badge);
-      card.appendChild(matchup);
+      card.appendChild(buildMatchupScoreboard(g, null));
       appendPregameSpread(card, state.sport, g);
       if (isVolleyball || state.sport === "cfb" || state.sport === "mch") appendGameContext(card, g, state.sport);
       card.appendChild(meta);
@@ -1241,21 +1199,11 @@ function renderCards(games) {
     network.textContent = g.network || "";
     footer.appendChild(network);
 
+    card.appendChild(status);
     if (isCollegeBasketball) {
-      card.appendChild(status);
       appendCollegeBasketballMatchup(card, g, stateCls !== "upcoming");
     } else {
-      const showScoreboard = stateCls === "final" || (showsLiveScoreboard && stateCls === "live");
-      if (!showScoreboard) card.appendChild(matchup);
-      card.appendChild(status);
-
-      if (stateCls !== "upcoming" || (!isFootball && !showsLiveScoreboard)) {
-        const main = document.createElement("div");
-        main.className = "main";
-        if (showScoreboard) main.appendChild(buildMatchupScoreboard(g));
-        else main.textContent = mainText;
-        card.appendChild(main);
-      }
+      card.appendChild(buildMatchupScoreboard(g, stateCls === "upcoming" ? null : undefined));
     }
     if (isVolleyball || state.sport === "cfb" || state.sport === "mch") appendGameContext(card, g, state.sport);
 
@@ -1483,64 +1431,6 @@ function buildMlbLiveStatusMeta(game, live) {
   return wrap;
 }
 
-function buildMlbLiveScoreboard(game) {
-  const board = document.createElement("div");
-  board.className = "mlb-live-board";
-
-  const awayRow = document.createElement("div");
-  awayRow.className = "mlb-live-row";
-  const awayTeam = buildMlbTeamWithLogo(game.away, "mlb-live-team-wrap", "mlb-live-team");
-  const awayScore = document.createElement("strong");
-  awayScore.className = "mlb-live-score";
-  awayScore.textContent = `${game.away?.score ?? "—"}`;
-  awayRow.appendChild(awayTeam);
-  awayRow.appendChild(awayScore);
-
-  const homeRow = document.createElement("div");
-  homeRow.className = "mlb-live-row";
-  const homeTeam = buildMlbTeamWithLogo(game.home, "mlb-live-team-wrap", "mlb-live-team");
-  const homeScore = document.createElement("strong");
-  homeScore.className = "mlb-live-score";
-  homeScore.textContent = `${game.home?.score ?? "—"}`;
-  homeRow.appendChild(homeTeam);
-  homeRow.appendChild(homeScore);
-
-  board.appendChild(awayRow);
-  board.appendChild(homeRow);
-  return board;
-}
-
-function buildMlbTeamWithLogo(team, wrapClass = "mlb-team-with-logo", labelClass = "mlb-team-label") {
-  const wrap = document.createElement("span");
-  wrap.className = wrapClass;
-
-  const logo = String(team?.logo || "").trim();
-  const label = team?.abbr || team?.name || "";
-
-  if (logo) {
-    let tmpl = mlbLogoTemplateCache.get(logo);
-    if (!tmpl) {
-      tmpl = document.createElement("img");
-      tmpl.className = "mlb-team-logo";
-      tmpl.src = logo;
-      tmpl.loading = "eager";
-      tmpl.decoding = "sync";
-      mlbLogoTemplateCache.set(logo, tmpl);
-    }
-
-    const img = tmpl.cloneNode(true);
-    img.alt = label ? `${label} logo` : "Team logo";
-    wrap.appendChild(img);
-  }
-
-  const txt = document.createElement("span");
-  txt.className = labelClass;
-  txt.textContent = label || "—";
-  wrap.appendChild(txt);
-
-  return wrap;
-}
-
 function mlbStateSortRank(state) {
   const s = String(state || "").toLowerCase();
   if (s === "in") return 0;
@@ -1688,71 +1578,43 @@ function renderMlbCards(games) {
     const away = g.away?.abbr || g.away?.name || "—";
     const home = g.home?.abbr || g.home?.name || "—";
 
-    const matchup = document.createElement("div");
-    matchup.className = "matchup";
     const href = mlbHrefFromGame(g);
     const channelText = channelTextFromGame(g);
     const detailsGame = {
       event_id: g.id, url: href, away, home,
       away_full_name: g.away?.name, home_full_name: g.home?.name,
       away_score: g.away?.score, home_score: g.home?.score,
+      away_logo: g.away?.logo, home_logo: g.home?.logo,
       status_state: g.state, status_name: g.status_name, status_detail: g.status,
       start_utc: g.startTime, network: channelText, pregame_odds: g.pregame_odds,
     };
     const opensDetails = !isPostponed && addGameDetailsTrigger(card, "mlb", date, detailsGame);
-    const awayToken = buildMlbTeamWithLogo(g.away, "mlb-team-with-logo", "mlb-team-label");
-    const homeToken = buildMlbTeamWithLogo(g.home, "mlb-team-with-logo", "mlb-team-label");
-    const sep = document.createElement("span");
-    sep.className = "mlb-matchup-sep";
-    sep.textContent = " @ ";
-
-    if (href && !opensDetails) {
-      const a = document.createElement("a");
-      a.href = href;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.appendChild(awayToken);
-      a.appendChild(sep);
-      a.appendChild(homeToken);
-      matchup.appendChild(a);
-    } else {
-      matchup.appendChild(awayToken);
-      matchup.appendChild(sep);
-      matchup.appendChild(homeToken);
-    }
-
     const status = document.createElement("div");
     status.className = "status";
-
-    const main = document.createElement("div");
-    main.className = "main";
-
-    if (isFinal && g.away?.score != null && g.home?.score != null) {
-      // Finished game: show final + scoreboard (logos in line)
-      status.textContent = "Final";
-      main.replaceChildren(buildMlbLiveScoreboard(g));
-    } else if (g.state === "in") {
-      // Live game: show score + inning/status details
+    if (g.state === "in") {
       status.classList.add("mlb-live-status");
       status.replaceChildren(buildMlbLiveStatusMeta(g, g.live || {}));
-      main.replaceChildren(buildMlbLiveScoreboard(g));
+    } else if (isFinal) {
+      status.textContent = "Final";
     } else {
-      // Upcoming/postponed: show local start time for upcoming, status label for postponed/canceled.
-      const statusLabel = String(g.status || "");
       status.textContent = String(g.state || "").toLowerCase() === "post"
-        ? (statusLabel || "Postponed")
+        ? (g.status || "Postponed")
         : (formatLocalTime(g.startTime) || "");
-      if (isPostponed) {
-        status.classList.add("mlb-postponed-status");
-      }
-      main.textContent = "";
+      if (isPostponed) status.classList.add("mlb-postponed-status");
     }
 
-    if (!isFinal) {
+    const matchup = buildMatchupScoreboard(detailsGame, isFinal || g.state === "in" ? undefined : null);
+    card.appendChild(status);
+    if (href && !opensDetails) {
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.appendChild(matchup);
+      card.appendChild(link);
+    } else {
       card.appendChild(matchup);
     }
-    card.appendChild(status);
-    card.appendChild(main);
     if (!isPostponed) appendPregameSpread(card, "mlb", detailsGame);
 
     // Live details block
@@ -2268,22 +2130,22 @@ function renderLiveSlate(data) {
     card.appendChild(header);
     if (isCollegeBasketball) {
       appendCollegeBasketballMatchup(card, detailsGame, inProgress || finished);
+    } else if (game.away && game.home) {
+      const scores = (inProgress || finished) && (game.away_score != null || game.home_score != null)
+        ? [game.away_score, game.home_score] : null;
+      const matchup = buildMatchupScoreboard(game, scores);
+      if (scores && game.sport === "wvb") {
+        matchup.setAttribute("role", "group");
+        matchup.setAttribute("aria-label", "Sets won");
+      }
+      card.appendChild(matchup);
     } else {
       const title = document.createElement("strong");
       title.className = "live-now-matchup";
-      title.textContent = game.away && game.home
-        ? rankedTeamName(game, "away") + " @ " + rankedTeamName(game, "home")
-        : game.title;
+      title.textContent = game.title;
       card.appendChild(title);
     }
     if (game.pga_leaders?.length) card.appendChild(buildLivePgaLeaders(game.pga_leaders));
-    if (!isCollegeBasketball && (inProgress || finished) && game.away_score != null && game.home_score != null) {
-      const score = document.createElement("strong");
-      score.className = "live-now-score";
-      score.textContent = game.away_score + "–" + game.home_score;
-      if (game.sport === "wvb") score.textContent += " sets";
-      card.appendChild(score);
-    }
     if (["wvb", "cfb", "mch"].includes(game.sport)) appendGameContext(card, detailsGame, game.sport);
     appendPregameSpread(card, game.sport, detailsGame);
     if (game.network) {
