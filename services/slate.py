@@ -77,7 +77,7 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             if status.get("state") == "in":
                 cards[-1]["pga_leaders"] = get_pga_live_leaders(comp, competition_status)
     else:
-        for game in parse_games(raw, volleyball=sport == "wvb", college_hockey=sport == "mch"):
+        for game in parse_games(raw, football=sport in ("cfb", "nfl"), volleyball=sport == "wvb", college_hockey=sport == "mch"):
             if not game["away"] or not game["home"]:
                 continue
             cards.append({
@@ -107,6 +107,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
             })
             if "pregame_odds" in game:
                 cards[-1]["pregame_odds"] = game["pregame_odds"]
+            if "football_live" in game:
+                cards[-1]["football_live"] = game["football_live"]
             if sport in ("cfb", "mch") and game.get("match_round"):
                 cards[-1]["match_round"] = game["match_round"]
             if sport == "mch" and game.get("venue"):

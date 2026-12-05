@@ -162,6 +162,23 @@ class ScoreboardTests(unittest.TestCase):
                     self.assertNotIn("football_live", final)
         self.assertEqual(upstream.call_args_list, [call("20251115", "nfl"), call("20251115", "cfb")])
 
+    def test_football_scoring_transitions_replace_the_previous_ball_spot(self):
+        for play_type, play_text, action, team in [
+            ("Passing Touchdown", "Touchdown", "conversion", "home"),
+            ("Passing Touchdown", "TOUCHDOWN, kick attempt good", "receive", "away"),
+            ("Field Goal Good", "Field goal is good", "receive", "away"),
+        ]:
+            with self.subTest(play=play_text):
+                event = game("123", "in", situation={
+                    "downDistanceText": "3rd & 2 at BUF 5",
+                    "lastPlay": {"type": {"text": play_type}, "team": {"id": "2"}, "text": play_text},
+                })
+                event["competitions"][0]["status"].update(period=4, clock=79)
+                parsed, = espn.parse_games({"events": [event]}, football=True)
+                situation = parsed["football_live"]
+                self.assertEqual((situation["next_action"], situation["next_team"]), (action, team))
+                self.assertEqual((situation["down_distance"], situation["ball_position"]), ("", ""))
+
     def test_lower_division_football_uses_the_same_events_for_favorites_and_details(self):
         kickoff = "2026-12-05T18:00Z"
         event = game("401937274", "pre", kickoff)

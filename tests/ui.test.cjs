@@ -154,6 +154,23 @@ test("college basketball rows pair each team with its own actual or projected sc
   ]);
 });
 
+test("football keeps the field through a timeout and clears it after a score", () => {
+  const result = vm.runInContext(`
+    const game = {
+      status_state: "in", period: 4, home_score: 14, away_score: 10,
+      football_live: { down_distance: "3rd & 2", ball_position: "MIA 25", field_percent: 75 },
+    };
+    const timeout = keepFootballSituation({
+      ...game, status_detail: "Timeout", football_live: { last_play: "Miami timeout" },
+    }, game);
+    const scoring = keepFootballSituation({
+      ...game, home_score: 20, football_live: undefined,
+    }, timeout);
+    JSON.stringify([timeout.football_live.field_percent, footballClockText(timeout), scoring.football_live ?? null]);
+  `, loadUi());
+  assert.deepEqual(JSON.parse(result), [75, "Timeout · 3rd & 2", null]);
+});
+
 test("favorites match either team within its sport and follow leagues independently of hidden tabs", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`

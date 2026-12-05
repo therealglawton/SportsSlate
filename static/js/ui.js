@@ -692,19 +692,46 @@ function buildCfbMatchupBlock(g) {
   return container;
 }
 
+function keepFootballSituation(game, previous) {
+  const situation = game.football_live;
+  const last = previous?.football_live;
+  if (!last || game.status_state !== "in" || previous.status_state !== "in" ||
+      /halftime/i.test(game.status_name || "") || /halftime/i.test(game.status_detail || "") ||
+      game.period !== previous.period || game.away_score !== previous.away_score || game.home_score !== previous.home_score ||
+      situation?.next_action || Number.isFinite(situation?.field_percent) ||
+      situation?.possession && last.possession && situation.possession !== last.possession) return game;
+  const newPlay = situation?.last_play && situation.last_play !== last.last_play;
+  const stoppage = /time.?out|end of (?:the )?(?:quarter|period)|two.minute/i;
+  if (newPlay && ![situation.last_play, game.status_detail, game.status_name].some(text => stoppage.test(text || ""))) return game;
+  return {
+    ...game,
+    football_live: {
+      ...last, ...situation,
+      ball_position: last.ball_position,
+      field_percent: last.field_percent,
+      down_distance: situation?.down_distance || last.down_distance,
+      possession: situation?.possession || last.possession,
+    },
+  };
+}
+
+function footballClockText(game) {
+  return [game.status_detail, game.football_live?.down_distance].filter(Boolean).join(" · ");
+}
+
 function buildFootballSituation(live, teamNames = [live.away_abbr || "Away", live.home_abbr || "Home"]) {
   const situation = document.createElement("div");
   situation.className = "football-situation";
 
-  if (live.down_distance || live.ball_position) {
+  if (live.next_action || live.ball_position) {
     const details = document.createElement("div");
     details.className = "football-situation-details";
-    if (live.down_distance) {
-      const down = document.createElement("strong");
-      down.textContent = live.down_distance;
-      details.appendChild(down);
-    }
-    if (live.ball_position) {
+    if (live.next_action) {
+      const next = document.createElement("strong");
+      const team = teamNames[live.next_team === "away" ? 0 : 1];
+      next.textContent = team + (live.next_action === "receive" ? " to receive" : " to attempt the conversion");
+      details.appendChild(next);
+    } else {
       const spot = document.createElement("span");
       spot.textContent = "Ball at " + live.ball_position;
       details.appendChild(spot);
@@ -755,17 +782,17 @@ function renderFootballLiveCard(card, game) {
   badge.className = "football-live-badge";
   badge.textContent = "Live";
   header.appendChild(badge);
-  if (game.status_detail) {
+  if (footballClockText(game)) {
     const clock = document.createElement("span");
     clock.className = "football-live-clock";
-    clock.textContent = game.status_detail;
+    clock.textContent = footballClockText(game);
     header.appendChild(clock);
   }
 
   card.append(header, buildMatchupScoreboard(game));
 
-  if (live.down_distance || live.ball_position || live.last_play) {
-    card.appendChild(buildFootballSituation(live));
+  if (live.next_action || live.ball_position || live.last_play) {
+    card.appendChild(buildFootballSituation(live, [game.away, game.home]));
   }
   if (game.network) {
     const footer = document.createElement("div");
@@ -2065,6 +2092,8 @@ function buildLivePgaLeaders(leaders) {
   return list;
 }
 
+let previousFootballSlate = new Map();
+
 function renderLiveSlate(data) {
   const board = $("cardBoard");
   if (!board) return;
@@ -2100,15 +2129,22 @@ function renderLiveSlate(data) {
   const kickoffFormat = new Intl.DateTimeFormat(undefined, {
     weekday: "short", hour: "numeric", minute: "2-digit",
   });
+  const footballSlate = new Map();
   for (const game of cards) {
     const inProgress = game.state === "in";
     const finished = game.state === "post";
     const card = document.createElement("button");
     card.type = "button";
     card.className = "game-card live-now-card " + (inProgress ? "live" : finished ? "final" : "upcoming");
-    const detailsGame = {
+    const isFootball = game.sport === "nfl" || game.sport === "cfb";
+    let detailsGame = {
       ...game, event_id: game.id, status_state: game.state, status_detail: game.detail, start_utc: game.start,
     };
+    if (isFootball && inProgress) {
+      const key = game.sport + ":" + game.id;
+      detailsGame = keepFootballSituation(detailsGame, previousFootballSlate.get(key));
+      footballSlate.set(key, detailsGame);
+    }
     const opensDetails = bindGameDetails(card, game.sport, game.date, detailsGame);
     if (!opensDetails) {
       card.addEventListener("click", () => {
@@ -2122,7 +2158,7 @@ function renderLiveSlate(data) {
     league.className = "live-now-league";
     league.textContent = SPORT_LABELS[game.sport];
     const context = document.createElement("span");
-    context.textContent = inProgress || finished ? (game.detail || (finished ? "Final" : "Live"))
+    context.textContent = inProgress || finished ? ((isFootball ? footballClockText(detailsGame) : game.detail) || (finished ? "Final" : "Live"))
       : game.start ? kickoffFormat.format(new Date(game.start)) : "Time TBD";
     header.append(league, context);
 
@@ -2133,7 +2169,7 @@ function renderLiveSlate(data) {
     } else if (game.away && game.home) {
       const scores = (inProgress || finished) && (game.away_score != null || game.home_score != null)
         ? [game.away_score, game.home_score] : null;
-      const matchup = buildMatchupScoreboard(game, scores);
+      const matchup = buildMatchupScoreboard(detailsGame, scores);
       if (scores && game.sport === "wvb") {
         matchup.setAttribute("role", "group");
         matchup.setAttribute("aria-label", "Sets won");
@@ -2144,6 +2180,10 @@ function renderLiveSlate(data) {
       title.className = "live-now-matchup";
       title.textContent = game.title;
       card.appendChild(title);
+    }
+    const situation = detailsGame.football_live;
+    if (inProgress && (situation?.ball_position || situation?.next_action)) {
+      card.appendChild(buildFootballSituation({ ...situation, last_play: "" }, [game.away, game.home]));
     }
     if (game.pga_leaders?.length) card.appendChild(buildLivePgaLeaders(game.pga_leaders));
     if (["wvb", "cfb", "mch"].includes(game.sport)) appendGameContext(card, detailsGame, game.sport);
@@ -2156,6 +2196,7 @@ function renderLiveSlate(data) {
     }
     board.appendChild(card);
   }
+  previousFootballSlate = footballSlate;
   board.style.display = cards.length ? "grid" : "block";
   restoreGameDetailsFocus(focusKey);
 }
@@ -2267,7 +2308,13 @@ async function loadGames(yyyymmdd = null, silent = false) {
       renderMlbCards(state.mlbGames);
       if (idleMode !== "off" && state.mlbGames.some(isMlbLiveGame)) pollMode = "live";
     } else {
-      state.games = data.games || [];
+      const games = data.games || [];
+      if (sport === "cfb" || sport === "nfl") {
+        const previous = new Map(state.games.map(game => [game.event_id, game]));
+        state.games = games.map(game => keepFootballSituation(game, previous.get(game.event_id)));
+      } else {
+        state.games = games;
+      }
       state.predictionsAvailable = sport === "cbb" && data.predictions_available !== false;
       if ($("minThrill")) $("minThrill").disabled = !state.predictionsAvailable;
       if (sport === "cbb" || sport === "cfb") buildConferenceOptions();

@@ -191,7 +191,8 @@ async function refreshGameDetails(force = false) {
     selection.receivedReply = true;
     // The selected game can finish while Live Now drops it from the board.
     if (!data.snapshot?.stale || !selection.receivedDetails) {
-      selection.game = data.game;
+      selection.game = selection.sport === "cfb" || selection.sport === "nfl"
+        ? keepFootballSituation(data.game, selection.game) : data.game;
       selection.receivedDetails = true;
     }
     if (Array.isArray(data.plays)) selection.plays = data.plays;
@@ -656,7 +657,7 @@ function renderGameDetails(selection, status) {
   badge.textContent = live ? "Live" : final ? (sport === "mch" ? game.status_detail || "Final" : "Final")
     : scheduled ? "Scheduled" : game.status_detail || "Game details";
   badge.classList.toggle("is-live", live);
-  $("gameDetailsClock").textContent = live ? (game.status_detail || "") :
+  $("gameDetailsClock").textContent = live ? footballClockText(game) :
     scheduled && game.start_utc ? formatLocalTime(game.start_utc) : "";
   const statusLine = $("gameDetailsStatus");
   if (!status && sport === "mch" && selection.receivedReply && (live || final)) {
@@ -679,7 +680,7 @@ function renderGameDetails(selection, status) {
   const situation = game.football_live;
   const field = $("gameDetailsField");
   field.replaceChildren();
-  const hasSpot = situation?.down_distance || situation?.ball_position;
+  const hasSpot = situation?.next_action || situation?.ball_position;
   field.hidden = !live || !(hasSpot || situation?.possession);
   if (!field.hidden) {
     if (situation.possession) {

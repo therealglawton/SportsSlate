@@ -148,7 +148,7 @@ def _extract_conference(team: dict) -> dict:
 def _football_text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
-def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> dict:
+def _football_situation(situation: dict, teams: dict[str, tuple[str, str]], status: dict) -> dict:
     full_down = _football_text(situation.get("downDistanceText"))
     down_text, _, spot_in_down = full_down.partition(" at ")
     down_distance = _football_text(situation.get("shortDownDistanceText")) or down_text
@@ -156,12 +156,17 @@ def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> d
     distance = situation.get("distance")
     if not down_distance and isinstance(down, int) and 1 <= down <= 4 and isinstance(distance, int) and distance > 0:
         down_distance = f"{('1st', '2nd', '3rd', '4th')[down - 1]} & {distance}"
+    if not re.match(r"^[1-4](?:st|nd|rd|th)\b", down_distance, re.I):
+        down_distance = ""
 
     ball_position = _football_text(situation.get("possessionText")) or spot_in_down
     last_play = situation.get("lastPlay")
     last_play_text = ""
     if isinstance(last_play, dict):
         last_play_text = _football_text(last_play.get("text")) or _football_text(last_play.get("shortText"))
+    else:
+        last_play = {}
+    play_type = _football_text((last_play.get("type") or {}).get("text")).casefold()
     possession = situation.get("possession")
     if isinstance(possession, dict):
         possession = possession.get("id")
@@ -185,7 +190,7 @@ def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> d
             field_percent = yards
         elif yards <= 50 and abbreviation.casefold() == home_abbr.casefold():
             field_percent = 100 - yards
-    elif not ball_position and down_distance:
+    elif not ball_position and (down_distance or "timeout" in play_type):
         # ESPN's numeric yard line measures from the home goal line.
         yard_line = situation.get("yardLine")
         if isinstance(yard_line, int) and 0 < yard_line < 100:
@@ -197,7 +202,7 @@ def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> d
             elif yard_line > 50 and away_abbr:
                 ball_position = f"{away_abbr} {100 - yard_line}"
 
-    return {
+    result = {
         "possession": possession_side,
         "down_distance": down_distance,
         "ball_position": ball_position,
@@ -206,6 +211,24 @@ def _football_situation(situation: dict, teams: dict[str, tuple[str, str]]) -> d
         "home_abbr": home_abbr,
         "last_play": last_play_text,
     }
+    scoring_team = str((last_play.get("team") or {}).get("id") or "")
+    scoring_side = next((side for side, (team_id, _) in teams.items() if team_id == scoring_team), None)
+    period = status.get("period")
+    clock = status.get("clock")
+    if scoring_side is not None and isinstance(period, int) and 1 <= period <= 4:
+        touchdown = "touchdown" in play_type or bool(re.search(r"\bTOUCHDOWN,", last_play_text))
+        completed_try = bool(re.search(r"\b(?:kick|conversion) attempt (?:good|no good|failed)\b", last_play_text, re.I))
+        if touchdown and not completed_try:
+            result.update(next_action="conversion", next_team=scoring_side)
+        elif (
+            touchdown and completed_try
+            or any(label in play_type for label in ("extra point", "two-point", "two point", "2-point"))
+            or "field goal" in play_type and ("good" in play_type or last_play.get("scoringPlay") is True)
+        ) and not (period in (2, 4) and clock == 0):
+            result.update(next_action="receive", next_team="home" if scoring_side == "away" else "away")
+    if "next_action" in result:
+        result.update(possession=None, down_distance="", ball_position="", field_percent=None)
+    return result
 
 def period_scores(competition: dict) -> list[dict]:
     scores = {}
@@ -378,7 +401,7 @@ def parse_games(
         situation = comp.get("situation")
         at_halftime = stype.get("name") == "STATUS_HALFTIME" or _football_text(status_detail).casefold() == "halftime"
         if football and stype.get("state") == "in" and isinstance(situation, dict) and situation and not at_halftime:
-            game["football_live"] = _football_situation(situation, football_teams)
+            game["football_live"] = _football_situation(situation, football_teams, status)
         games.append(game)
 
     return games
