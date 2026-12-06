@@ -47,7 +47,11 @@ def favicon():
 
 @app.get("/manifest.webmanifest", include_in_schema=False)
 def web_app_manifest():
-    return FileResponse(STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+    return FileResponse(
+        STATIC_DIR / "manifest.webmanifest",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/service-worker.js", include_in_schema=False)
@@ -77,6 +81,14 @@ def terms_of_service():
 # UI file
 UI_PATH = Path(__file__).with_name("ui.html")
 UI_PGA_DEV_PATH = Path(__file__).with_name("ui_pga_dev.html")
+
+
+def version_icon_links(html: str) -> str:
+    return re.sub(
+        r'href="(/static/(?:favicon-(?:16|32)\.png|icons/apple-touch-icon\.png))"',
+        lambda match: f'href="{match[1]}?v={APP_VERSION}"',
+        html,
+    )
 
 
 @app.get("/ui", response_class=HTMLResponse)
@@ -123,7 +135,7 @@ def ui():
         )
     
     return HTMLResponse(
-        content=html_content,
+        content=version_icon_links(html_content),
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Referrer-Policy": "no-referrer"},
     )
 
@@ -145,7 +157,7 @@ def ui_pga_dev():
     html_content = html_content.replace('content=""', f'content="{APP_VERSION}"')
 
     return HTMLResponse(
-        content=html_content,
+        content=version_icon_links(html_content),
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
 
