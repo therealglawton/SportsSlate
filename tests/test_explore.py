@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app import app
 from services import directory_search, explore, game_details
-from services.snapshots import Snapshot
+from services.snapshots import Snapshot, SnapshotCache
 
 
 PLATTEVILLE = {"id": "272", "displayName": "Wisconsin Platteville Pioneers", "recordSummary": "10-1"}
@@ -69,6 +69,60 @@ class ExploreTests(unittest.TestCase):
             matches = directory_search._fetch_players("lebr ja")
         self.assertEqual(matches, [{"sport": "nba", "player_id": "1966", "label": "LeBron James",
                                     "team": "Philadelphia 76ers"}])
+
+    def test_pga_directory_surfaces_golfers_in_suggestions_and_full_search(self):
+        other_players = [{"sport": "cfb", "player_id": str(i), "label": "Justin Thomas", "team": "College team"}
+                         for i in range(1, 7)]
+        teams = {"teams": [], "unavailable_sports": [], "has_more": False}
+
+        def directory_page(_url, *, params, timeout):
+            items = [{"id": "4848", "displayName": "Justin Thomas"}] if params["page"] == 2 else []
+            response = unittest.mock.Mock()
+            response.json.return_value = {"pageCount": 2, "items": items}
+            return response
+
+        with (
+            patch.object(directory_search, "golfer_cache", SnapshotCache()),
+            patch.object(directory_search, "search_teams", return_value=teams),
+            patch.object(directory_search, "_search_players", return_value=(other_players, False)),
+            patch.object(directory_search.requests, "get", side_effect=directory_page) as upstream,
+        ):
+            suggestions = self.client.get("/api/directory/search?q=Justin+Thomas")
+            results = self.client.get("/explore?q=Justin+Thomas")
+        self.assertEqual(suggestions.json()["players"][0], {
+            "label": "Justin Thomas", "detail": "PGA Tour", "url": "/players/pga/4848",
+        })
+        self.assertIn('href="/players/pga/4848"', results.text)
+        self.assertEqual(upstream.call_count, 2)
+
+    def test_golfer_profile_shows_season_stats_results_and_leaderboard_return(self):
+        golfer = {"id": "3470", "displayName": "Rory McIlroy", "citizenship": "Northern Ireland", "turnedPro": 2007}
+        tournament = {
+            "id": "42", "shortName": "Masters Tournament", "date": "2026-04-12T12:00:00Z",
+            "competitions": [{"competitors": [{"score": {"displayValue": "-12", "value": 276}, "stats": [
+                {"name": "amount", "displayValue": "$4,500,000"},
+                {"name": "officialAmount", "displayValue": "$0"},
+            ], "status": {
+                "type": {"state": "post"}, "position": {"displayName": "1"},
+            }}]}],
+        }
+        overview = {
+            "statistics": {"displayName": "2026 Season Overview", "displayNames": ["Wins"], "splits": [
+                {"displayName": "Majors", "stats": ["1"]}, {"displayName": "PGA Tour", "stats": ["2"]},
+            ]},
+            "recentTournaments": [{"slug": "pga", "eventsStats": [tournament]}],
+        }
+        context = "from_leaderboard=1&date=2026-04-12"
+        with patch.object(explore, "_feed", side_effect=[{"athlete": golfer}, overview] * 2) as feed:
+            profile = self.client.get(f"/players/pga/3470?{context}")
+            results = self.client.get(f"/players/pga/3470?tab=games&{context}")
+        self.assertIn("/sports/golf/pga/athletes/3470", feed.call_args_list[0].args[0])
+        self.assertIn("Northern Ireland", profile.text)
+        self.assertIn("<dt>Wins</dt><dd>2</dd>", profile.text)
+        self.assertIn("tab=games&amp;from_leaderboard=1&amp;date=2026-04-12", profile.text)
+        self.assertIn("Masters Tournament", results.text)
+        self.assertIn("<td>-12</td><td>276</td><td>$4,500,000</td>", results.text)
+        self.assertIn('href="/ui?sport=pga&amp;date=2026-04-12"', results.text)
 
     def test_lower_division_schedule_keeps_postseason_and_opponent_link(self):
         event = {
@@ -287,6 +341,20 @@ class ExploreTests(unittest.TestCase):
         self.assertIn("Back to Roster", detail.text)
         self.assertIn('href="/teams/cfb/272?tab=roster"', detail.text)
         self.assertIn("tab=games&amp;team=272&amp;from_roster=1", detail.text)
+
+    def test_player_tabs_keep_the_link_back_to_the_same_game_stats(self):
+        player = {"id": "123", "displayName": "Test Player", "team": PLATTEVILLE}
+        context = "team=272&game=401937274&date=2026-12-05&stats=away"
+        with patch.object(explore, "_feed", return_value={"athlete": player}):
+            overview = self.client.get(f"/players/cfb/123?{context}")
+            log = self.client.get(f"/players/cfb/123?tab=games&{context}")
+        escaped = context.replace("&", "&amp;")
+        for response in (overview, log):
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("Back to game stats", response.text)
+            self.assertIn(f'href="/ui?sport=cfb&amp;{escaped}"', response.text)
+        self.assertIn(f'href="/players/cfb/123?tab=games&amp;{escaped}"', overview.text)
+        self.assertIn(f'href="/players/cfb/123?{escaped}"', log.text)
 
     def test_game_log_matches_stat_names_and_links_the_opponent(self):
         athlete = {"id": "123", "displayName": "Test Player", "team": {"id": "17", "displayName": "Lakers"},

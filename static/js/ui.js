@@ -2434,8 +2434,14 @@ function boot() {
     persistDate(initialDate);
   }
 
-  setSport(initialSport);
-  openScheduleGame(new URLSearchParams(window.location.search));
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("sport") === "pga" && !params.has("game")) {
+    const date = params.get("date") || "";
+    setSport("pga", /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "", { allowHidden: true });
+  } else {
+    setSport(initialSport);
+    openScheduleGame(params);
+  }
 }
 
 boot();

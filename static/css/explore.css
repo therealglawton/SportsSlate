@@ -96,6 +96,7 @@ section { margin-top: 26px; }
 .player-photo { border-radius: 16px; background: var(--surface); }
 .entity-meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 8px 0 0; }
 .entity-meta:empty { display: none; }
+.golfer-country { display: inline-flex; align-items: center; gap: 6px; }
 
 .search-form, .standings-controls {
   display: flex;

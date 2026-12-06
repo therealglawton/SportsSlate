@@ -1,20 +1,22 @@
 from pathlib import Path
+import re
 from typing import Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Path as PathParam, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from services.explore import (
-    FOOTBALL_DIVISIONS, WILD_CARD_FIRST_SEED, ExploreSport, FeedUnavailable, LEAGUES,
-    get_player, get_player_log, get_standings, get_team,
+    FOOTBALL_DIVISIONS, WILD_CARD_FIRST_SEED, ExploreSport, FeedUnavailable, LEAGUES, PlayerSport,
+    get_golfer_activity, get_player, get_player_log, get_standings, get_team,
 )
 from services.directory_search import search_directory
 
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parents[1] / "templates"))
 ID_PATTERN = r"^[0-9]{1,20}$"
-STANDINGS_LEAGUES = {sport: label for sport, label in LEAGUES.items() if sport not in {"wvb", "mch"}}
+STANDINGS_LEAGUES = {sport: label for sport, label in LEAGUES.items() if sport not in {"wvb", "mch", "pga"}}
 
 
 def pro_standings_filters(sport: str, groups: list[dict], conference, division, legacy_id: str) -> dict | None:
@@ -134,26 +136,54 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
 
     @router.get("/players/{sport}/{player_id}", include_in_schema=False)
     def player(
-        request: Request, sport: ExploreSport, player_id: str = PathParam(pattern=ID_PATTERN),
+        request: Request, sport: PlayerSport, player_id: str = PathParam(pattern=ID_PATTERN),
         team: str = Query(default="", pattern=r"^(?:[0-9]{1,20})?$"),
         tab: Literal["overview", "games"] = "overview",
         from_roster: bool = False,
+        game: str = "",
+        date: str = "",
+        stats: str = "",
+        from_leaderboard: bool = False,
     ):
+        context = {"team": team} if team else {}
+        game_back = ""
+        leaderboard_back = ""
+        if sport == "pga" and from_leaderboard:
+            context["from_leaderboard"] = "1"
+            leaderboard = {"sport": "pga"}
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+                context["date"] = leaderboard["date"] = date
+            leaderboard_back = "/ui?" + urlencode(leaderboard)
+        elif sport != "pga" and re.fullmatch(ID_PATTERN, game) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) and stats in {"away", "home"}:
+            context.update(game=game, date=date, stats=stats)
+            game_back = "/ui?" + urlencode({"sport": sport, **context})
+        elif from_roster and team:
+            context["from_roster"] = "1"
         try:
             data = get_player(sport, player_id, team)
         except FeedUnavailable:
             return page(request, "error", status=502, title="Player unavailable",
+                        game_back=game_back, leaderboard_back=leaderboard_back,
                         error="This player’s information is temporarily unavailable.")
         if not data:
             return page(request, "error", status=404, title="Player unavailable",
+                        game_back=game_back, leaderboard_back=leaderboard_back,
                         error="No profile is available for this player.")
         columns, recent, error = [], [], ""
-        if tab == "games":
+        if sport == "pga":
+            try:
+                stats_title, summary, recent = get_golfer_activity(player_id)
+                data.update(stats_title=stats_title, stats=summary)
+            except FeedUnavailable:
+                error = "Tournament results are temporarily unavailable."
+        elif tab == "games":
             try:
                 columns, recent = get_player_log(sport, data)
             except FeedUnavailable:
                 error = "The game log is temporarily unavailable."
         return page(request, "player", title=data["name"], sport=sport, data=data, tab=tab,
-                    team_id=team, from_roster=from_roster, columns=columns, recent=recent, error=error)
+                    team_id=team, from_roster=from_roster, game_back=game_back,
+                    leaderboard_back=leaderboard_back, player_context=urlencode(context),
+                    columns=columns, recent=recent, error=error)
 
     return router

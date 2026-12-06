@@ -290,6 +290,21 @@ class ScoreboardTests(unittest.TestCase):
 
 
 class PgaTests(unittest.TestCase):
+    def test_scorecard_keeps_hole_numbers_and_derives_par_from_the_hole_result(self):
+        competitor = {"id": "1", "linescores": [
+            {"period": 1, "linescores": [
+                {"period": 10, "value": 4.0, "scoreType": {"displayValue": "-1"}},
+                {"period": 11, "value": 4, "scoreType": {"displayValue": "E"}},
+                {"period": 12, "value": 7, "scoreType": {"displayValue": "OTHER"}},
+                {"period": 13, "value": 0},
+            ]},
+            {"period": 2, "linescores": []},
+        ]}
+        event = {"competitions": [{"competitors": [competitor]}]}
+        with patch.object(pga_espn, "get_pga_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)):
+            golfer = pga_espn.get_pga_leaderboard()["leaderboard"][0]
+        self.assertEqual(golfer["scorecard"], {1: {10: [4, 5], 11: [4, 4], 12: [7, None]}})
+
     def test_withdrawn_player_sorts_last_without_counting_toward_rank_or_limit(self):
         event = {
             "id": "74",

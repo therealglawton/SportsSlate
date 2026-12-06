@@ -59,11 +59,12 @@
       </nav>
     </header>
     <main id="main"{% if view == "team" %} data-detail-team="{{ title }}"{% endif %}>
-      {% if view in ("team", "player") %}
+      {% if view in ("team", "player") or game_back or leaderboard_back %}
         {% set roster_back = view == "player" and from_roster and team_id %}
-        <a id="detailBack" class="back-link detail-back"{% if roster_back %}
+        <a id="detailBack" class="back-link detail-back"{% if game_back or leaderboard_back %}
+           href="{{ game_back or leaderboard_back }}"{% elif roster_back %}
            href="/teams/{{ sport }}/{{ team_id }}?tab=roster"{% else %} hidden{% endif %}>
-          <span aria-hidden="true">‹</span><span id="detailBackLabel">{% if roster_back %}Back to Roster{% endif %}</span>
+          <span aria-hidden="true">‹</span><span id="detailBackLabel">{% if game_back %}Back to game stats{% elif leaderboard_back %}Back to leaderboard{% elif roster_back %}Back to Roster{% endif %}</span>
         </a>
       {% endif %}
       {% if view == "explore" %}
@@ -156,7 +157,8 @@
           {{ logo(data.headshot, "player-photo") }}
           <div><p class="context">{{ leagues[sport] }}</p><h1>{{ title }}</h1>
             <p class="entity-meta">
-              {% if data.team.id %}<a class="name-link" href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster">{{ data.team.name or "Team roster" }}</a>
+              {% if sport == "pga" and data.country %}<span class="golfer-country">{{ logo(data.flag) }} {{ data.country }}</span>
+              {% elif data.team.id %}<a class="name-link" href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster">{{ data.team.name or "Team roster" }}</a>
               {% elif data.team.name %}{{ data.team.name }}{% endif %}
               {% if data.position %}<span class="subtle">{{ data.position }}{% if data.jersey %} · #{{ (data.jersey|string|trim).lstrip('#') }}{% endif %}</span>{% endif %}
             </p>
@@ -164,13 +166,30 @@
         </div>
         {% if sport not in ("wvb", "mch") %}
           {% set player_path = "/players/" ~ sport ~ "/" ~ data.id %}
-          {% set player_context = ("team=" ~ team_id ~ ("&from_roster=1" if from_roster else "")) if team_id else "" %}
           <nav class="tabs" aria-label="Player sections">
             <a data-detail-tab href="{{ player_path }}{% if player_context %}?{{ player_context }}{% endif %}"{% if tab == "overview" %} aria-current="page"{% endif %}>Overview</a>
-            <a data-detail-tab href="{{ player_path }}?tab=games{% if player_context %}&amp;{{ player_context }}{% endif %}"{% if tab == "games" %} aria-current="page"{% endif %}>Game log</a>
+            <a data-detail-tab href="{{ player_path }}?tab=games{% if player_context %}&amp;{{ player_context }}{% endif %}"{% if tab == "games" %} aria-current="page"{% endif %}>{{ "Tournament results" if sport == "pga" else "Game log" }}</a>
           </nav>
         {% endif %}
-        {% if tab == "games" %}
+        {% if tab == "games" and sport == "pga" %}
+          {% if recent %}
+            <section><h2>Recent PGA Tour results</h2>
+              <div class="standings-table">
+                <table aria-label="Tournament results for {{ title }}">
+                  <thead><tr><th scope="col">Tournament</th><th scope="col">Finish</th><th scope="col">To par</th><th scope="col">Strokes</th><th scope="col">Payout</th></tr></thead>
+                  <tbody>
+                    {% for row in recent %}
+                    <tr>
+                      <th scope="row"><small class="subtle log-date">{{ row.date.strftime("%b %-d, %Y") }}</small>{{ row.name or "—" }}</th>
+                      <td>{{ row.position or "—" }}</td><td>{{ row.to_par or "—" }}</td><td>{{ row.strokes or "—" }}</td><td>{{ row.payout or "—" }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          {% else %}<p class="empty">{{ error or "No recent PGA Tour results are available for this golfer." }}</p>{% endif %}
+        {% elif tab == "games" %}
           {% if recent %}
             <section><h2>Recent games</h2>
               <div class="standings-table">
@@ -193,11 +212,13 @@
             </section>
           {% else %}<p class="empty">{{ error or "No game log is currently available for this player." }}</p>{% endif %}
         {% else %}
-        {% if data.height or data.weight or data.experience %}
+        {% if data.height or data.weight or data.experience or data.turned_pro or data.hand %}
           <dl class="metrics bio">
             {% if data.height %}<div><dt>Height</dt><dd>{{ data.height }}</dd></div>{% endif %}
             {% if data.weight %}<div><dt>Weight</dt><dd>{{ data.weight }}</dd></div>{% endif %}
             {% if data.experience %}<div><dt>Experience</dt><dd>{{ data.experience }}</dd></div>{% endif %}
+            {% if data.turned_pro %}<div><dt>Turned pro</dt><dd>{{ data.turned_pro }}</dd></div>{% endif %}
+            {% if data.hand %}<div><dt>Plays</dt><dd>{{ data.hand }}-handed</dd></div>{% endif %}
           </dl>
         {% endif %}
         {% if data.stats %}

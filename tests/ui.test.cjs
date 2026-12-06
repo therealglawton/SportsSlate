@@ -407,6 +407,28 @@ test("a delayed scoreboard response cannot replace another sport", async () => {
   assert.equal(result, 28);
 });
 
+test("returning from a player profile opens the requested game's individual stats", () => {
+  const context = loadUi();
+  const result = vm.runInContext(`
+    document.getElementById = () => ({ open: true });
+    renderGameDetails = () => {};
+    syncPollingTimer = () => {};
+    refreshGameDetails = () => {};
+    openScheduleGame(new URLSearchParams("sport=nhl&game=123&date=2025-11-15&stats=away"));
+    const playerReturn = activeGameDetails;
+    openScheduleGame(new URLSearchParams("sport=nhl&game=123&date=2025-11-15&team=456"));
+    JSON.stringify([playerReturn, activeGameDetails]);
+  `, context);
+  const [playerReturn, schedule] = JSON.parse(result);
+  assert.equal(playerReturn.eventId, "123");
+  assert.equal(playerReturn.date, "2025-11-15");
+  assert.equal(playerReturn.section, "stats");
+  assert.equal(playerReturn.statsView, "away");
+  assert.equal(playerReturn.fromSchedule, false);
+  assert.equal(schedule.section, "plays");
+  assert.equal(schedule.fromSchedule, true);
+});
+
 test("game overlays keep the selected game through a failed refresh and stop after its final", async () => {
   const context = loadUi();
   const result = await vm.runInContext(String.raw`

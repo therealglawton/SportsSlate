@@ -8,12 +8,12 @@ function gameDetailsTitle(game) {
   return away && home ? away + " at " + home : (game.title || away || home || "Game details");
 }
 
-function gameEntityLink(text, section, sport, id, teamId = "") {
+function gameEntityLink(text, section, sport, id, params = null) {
   if (!/^[0-9]{1,20}$/.test(id ?? "")) return document.createTextNode(text);
   const link = document.createElement("a");
   link.className = "game-details-entity-link";
   link.href = `/${section}/${sport}/${id}`;
-  if (/^[0-9]{1,20}$/.test(teamId)) link.href += "?team=" + teamId;
+  if (params?.size) link.href += "?" + params;
   link.textContent = text;
   return link;
 }
@@ -71,7 +71,7 @@ function wireGameDetails() {
   function close(event) {
     event.preventDefault();
     const selection = activeGameDetails;
-    if (selection?.teamId) {
+    if (selection?.fromSchedule) {
       const schedule = `/teams/${selection.sport}/${selection.teamId}`;
       const referrer = new URL(document.referrer || "/", window.location.origin);
       if (referrer.origin === window.location.origin && referrer.pathname === schedule && window.history.length > 1) {
@@ -126,12 +126,14 @@ function bindGameDetails(button, sport, date, game) {
   return true;
 }
 
-function openGameDetails({ sport, date, eventId, game, trigger, teamId = "" }) {
+function openGameDetails({ sport, date, eventId, game, trigger, teamId = "", playerStatsSide = "" }) {
   const dialog = $("gameDetails");
   activeGameDetails = {
     key: sport + ":" + eventId, sport, date, eventId, teamId, game, plays: null, boxScore: null,
     matchupPredictor: null, winProbability: null,
-    section: "plays", statsView: "team", loading: false, nextRefreshAt: 0,
+    fromSchedule: Boolean(teamId && !playerStatsSide),
+    section: playerStatsSide ? "stats" : "plays", statsView: playerStatsSide || "team",
+    loading: false, nextRefreshAt: 0,
   };
   renderGameDetails(activeGameDetails, "Loading game details…");
   if (!dialog.open) {
@@ -147,10 +149,13 @@ function openScheduleGame(params) {
   const date = params.get("date") || "";
   const eventId = params.get("game") || "";
   const teamId = params.get("team") || "";
+  const playerStatsSide = params.get("stats") || "";
   if ((!GAME_DETAILS_SPORTS.has(sport) && sport !== "mlb")
       || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-      || !/^[0-9]{1,20}$/.test(eventId) || !/^[0-9]{1,20}$/.test(teamId)) return;
-  return openGameDetails({ sport, date, eventId, teamId, game: { title: "Game details" } });
+      || !/^[0-9]{1,20}$/.test(eventId)
+      || (teamId && !/^[0-9]{1,20}$/.test(teamId))
+      || (playerStatsSide ? !["away", "home"].includes(playerStatsSide) : !teamId)) return;
+  return openGameDetails({ sport, date, eventId, teamId, playerStatsSide, game: { title: "Game details" } });
 }
 
 function addGameDetailsTrigger(card, sport, date, game) {
@@ -346,7 +351,8 @@ function renderGamePlayerStats(selection) {
   const side = selection.statsView;
   const groups = selection.boxScore?.players?.[side] || [];
   const teamName = gameTeamName(selection.game, side);
-  const key = JSON.stringify([side, teamName, selection.receivedReply, selection.game.status_state === "pre", groups]);
+  const teamId = selection.game[side + "_team_id"];
+  const key = JSON.stringify([side, teamName, teamId, selection.receivedReply, selection.game.status_state === "pre", groups]);
   if (selection.playerTablesKey === key) return;
   selection.playerTablesKey = key;
   const scrollLeft = [...container.querySelectorAll("[data-player-table]")].map((table) => table.scrollLeft);
@@ -355,6 +361,9 @@ function renderGamePlayerStats(selection) {
     container.appendChild(gameStatsEmpty(selection, teamName));
     return;
   }
+
+  const profileParams = new URLSearchParams({ game: selection.eventId, date: selection.date, stats: side });
+  if (/^[0-9]{1,20}$/.test(teamId)) profileParams.set("team", teamId);
 
   for (const [index, group] of groups.entries()) {
     const section = document.createElement("section");
@@ -375,7 +384,7 @@ function renderGamePlayerStats(selection) {
       const row = body.insertRow();
       const name = gameStatHeading(row, player.name, "row");
       if (player.id) name.replaceChildren(gameEntityLink(
-        player.name, "players", selection.sport, player.id, selection.game[side + "_team_id"],
+        player.name, "players", selection.sport, player.id, profileParams,
       ));
       for (let i = 0; i < group.columns.length; i++) {
         row.insertCell().textContent = player.values[i] ?? "—";

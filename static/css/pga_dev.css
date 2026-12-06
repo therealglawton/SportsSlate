@@ -328,3 +328,216 @@ tr.not-started td {
     font-style: normal;
   }
 }
+
+#pgaSection tr[data-golfer] {
+  cursor: pointer;
+}
+
+#pgaSection button.player-cell {
+  border: 0;
+  padding: 4px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+#pgaSection button.player-cell .player-name {
+  text-decoration: underline;
+  text-decoration-color: #94a3b8;
+  text-underline-offset: 3px;
+}
+
+.pga-scorecard {
+  box-sizing: border-box;
+  width: min(660px, calc(100% - 24px));
+  max-height: min(90dvh, 740px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.pga-scorecard::backdrop {
+  background: rgb(15 23 42 / 55%);
+}
+
+.pga-scorecard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+}
+
+.pga-scorecard-header span {
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+.pga-scorecard-header h2 {
+  margin: 2px 0 0;
+  font-size: 1.35rem;
+}
+
+.pga-scorecard-profile {
+  color: inherit;
+  font-size: .8rem;
+  text-underline-offset: 3px;
+}
+
+.pga-scorecard-close,
+.pga-scorecard-rounds button {
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  font-size: .8rem;
+  cursor: pointer;
+}
+
+.pga-scorecard-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  margin: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--row);
+}
+
+.pga-scorecard-summary > div {
+  padding: 8px 10px;
+}
+
+.pga-scorecard-summary > div + div {
+  border-inline-start: 1px solid var(--border);
+}
+
+.pga-scorecard-summary dt {
+  color: var(--muted);
+  font-size: .75rem;
+}
+
+.pga-scorecard-summary dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+.pga-scorecard-rounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 16px;
+}
+
+.pga-scorecard-rounds [aria-pressed="true"] {
+  background: #111827;
+  border-color: #111827;
+  color: #fff;
+}
+
+.pga-scorecard-body {
+  padding: 0 12px 12px;
+}
+
+.pga-scorecard .pga-scorecard-nine {
+  width: 100%;
+  min-width: 0;
+  margin: 0 0 10px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: clamp(.65rem, 3vw, .9rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.pga-scorecard-nine caption {
+  padding: 6px 4px;
+  text-align: left;
+  font-weight: 700;
+}
+
+.pga-scorecard .pga-scorecard-nine :is(th, td) {
+  position: static;
+  border-bottom: 1px solid var(--border);
+  padding: 9px 0;
+  text-align: center;
+  font-size: inherit;
+  letter-spacing: normal;
+}
+
+.pga-scorecard .pga-scorecard-nine th:first-child {
+  width: 16%;
+  text-align: left;
+}
+
+.pga-scorecard .pga-scorecard-nine :is(th, td):last-child {
+  width: 11%;
+  font-weight: 700;
+}
+
+.pga-scorecard-nine tbody tr:first-child {
+  color: var(--muted);
+}
+
+.pga-scorecard-mark {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: clamp(17px, 5.5vw, 24px);
+  aspect-ratio: 1;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.pga-scorecard-mark:is([data-result="eagle"], [data-result="birdie"]) {
+  border-radius: 50%;
+  color: #17499e;
+  background: #eaf2ff;
+}
+
+.pga-scorecard-mark:is([data-result="bogey"], [data-result="double"]) {
+  color: #943414;
+  background: #fff0e6;
+}
+
+.pga-scorecard-mark:is([data-result="eagle"], [data-result="double"]) {
+  border-style: double;
+  border-width: 3px;
+}
+
+.pga-scorecard-total {
+  margin: 12px 0 8px;
+  font-weight: 700;
+}
+
+.pga-scorecard-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: .75rem;
+}
+
+.pga-scorecard-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 520px) {
+  .pga-scorecard {
+    width: 100%;
+    max-width: none;
+    margin: auto 0 0;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

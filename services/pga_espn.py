@@ -97,8 +97,28 @@ def _tee_time_sort_key(tee_time: Optional[str]) -> int:
     return 999999
 
 
+def _scorecard_holes(holes: list) -> dict[int, list[int | None]]:
+    scores = {}
+    for hole in holes:
+        if not isinstance(hole, dict):
+            continue
+        number = hole.get("period")
+        strokes = hole.get("value")
+        if type(number) is not int or not 1 <= number <= 18:
+            continue
+        if type(strokes) not in (int, float) or strokes < 1 or strokes % 1:
+            continue
+        strokes = int(strokes)
+        delta = (hole.get("scoreType") or {}).get("displayValue")
+        # ESPN reports strokes and the hole's score relative to par.
+        relative_score = _score_to_int(delta)
+        par = strokes - relative_score if relative_score is not None else None
+        scores[number] = [strokes, par if par is not None and 3 <= par <= 6 else None]
+    return scores
+
+
 def _normalize_leaderboard_rows(
-    competitors: List[Dict[str, Any]], active_round: int, pending: bool = False
+    competitors: List[Dict[str, Any]], active_round: int, pending: bool = False, include_scorecards: bool = False,
 ) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for comp in competitors:
@@ -109,6 +129,7 @@ def _normalize_leaderboard_rows(
         round_to_par = {}
         round_holes = {}
         round_tee_times = {}
+        scorecard = {}
         linescores = comp.get("linescores") or []
         for rs in linescores:
             if not isinstance(rs, dict):
@@ -131,6 +152,8 @@ def _normalize_leaderboard_rows(
             holes = rs.get("linescores")
             if isinstance(holes, list):
                 round_holes[round_num] = len(holes)
+                if include_scorecards and (scores := _scorecard_holes(holes)):
+                    scorecard[round_num] = scores
             round_tee_time = _parse_round_tee_time(rs)
             if round_tee_time:
                 round_tee_times[round_num] = round_tee_time
@@ -162,6 +185,8 @@ def _normalize_leaderboard_rows(
             "waiting_to_start": round_waiting,
         }
         row["not_started"] = not_started
+        if include_scorecards:
+            row["scorecard"] = scorecard
         rows.append(row)
 
     return rows
@@ -318,7 +343,9 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
 
     competitors = competition.get("competitors") or []
     active_round = _active_round(competition_status, competitors)
-    leaderboard = _normalize_leaderboard_rows(competitors, active_round, pending=status.get("state") == "pre")
+    leaderboard = _normalize_leaderboard_rows(
+        competitors, active_round, pending=status.get("state") == "pre", include_scorecards=True,
+    )
     total_count = len(leaderboard)
 
     # Detect tournament timezone from event name or default to EDT (most PGA tournaments are in EDT)

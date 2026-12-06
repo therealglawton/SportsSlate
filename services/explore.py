@@ -12,9 +12,11 @@ from utils.dates import TZ
 
 
 ExploreSport = Literal["nfl", "cfb", "nba", "cbb", "mlb", "nhl", "mch", "wvb"]
+PlayerSport = Literal[ExploreSport, "pga"]
 LEAGUES = {
     "nfl": "NFL", "cfb": "College Football", "nba": "NBA", "cbb": "Men’s College Basketball",
     "mlb": "MLB", "nhl": "NHL", "mch": "Men’s College Hockey", "wvb": "Women’s College Volleyball",
+    "pga": "PGA Tour",
 }
 FOOTBALL_DIVISIONS = {"fbs": "FBS", "fcs": "FCS", "d2": "Division II", "d3": "Division III"}
 FOOTBALL_GROUPS = {"fbs": 80, "fcs": 81, "d2": 57, "d3": 58}
@@ -218,8 +220,8 @@ def get_team(sport: ExploreSport, team_id: str, view: str) -> dict | None:
     }
 
 
-def get_player(sport: ExploreSport, player_id: str, team_id: str = "") -> dict | None:
-    path = _sport_path(sport)
+def get_player(sport: PlayerSport, player_id: str, team_id: str = "") -> dict | None:
+    path = "golf/pga" if sport == "pga" else _sport_path(sport)
     if sport == "mch":
         url = f"https://sports.core.api.espn.com/v2/sports/hockey/leagues/mens-college-hockey/athletes/{player_id}"
     else:
@@ -243,7 +245,7 @@ def get_player(sport: ExploreSport, player_id: str, team_id: str = "") -> dict |
                 pass
             if not team["id"]:
                 team["id"] = match[1]
-    if not team["id"] and team_id:
+    if sport != "pga" and not team["id"] and team_id:
         try:
             roster = get_team(sport, team_id, "roster")
         except FeedUnavailable:
@@ -263,6 +265,18 @@ def get_player(sport: ExploreSport, player_id: str, team_id: str = "") -> dict |
     profile = _listed_player(athlete)
     if not profile["name"]:
         return None
+    if sport == "pga":
+        flag = athlete.get("flag") or {}
+        return {
+            **profile,
+            "team": team,
+            "country": athlete.get("citizenship") or flag.get("alt"),
+            "flag": _image(flag.get("href")),
+            "turned_pro": athlete.get("turnedPro"),
+            "hand": (athlete.get("hand") or {}).get("displayValue"),
+            "stats": [],
+            "stats_title": "",
+        }
     stats = athlete.get("statsSummary") or {}
     return {
         **profile, "team": team, "stats_title": stats.get("displayName") or "Season stats",
@@ -273,6 +287,44 @@ def get_player(sport: ExploreSport, player_id: str, team_id: str = "") -> dict |
             if stat.get("displayValue") is not None and (stat.get("shortDisplayName") or stat.get("displayName"))
         ],
     }
+
+
+def get_golfer_activity(player_id: str) -> tuple[str, list[dict], list[dict]]:
+    url = f"https://site.web.api.espn.com/apis/common/v3/sports/golf/pga/athletes/{player_id}/overview"
+    overview = _feed(url, ttl=600) or {}
+    summary = overview.get("statistics") or {}
+    splits = summary.get("splits") or []
+    tour = next((split for split in splits if split.get("displayName") == "PGA Tour"), {})
+    labels = summary.get("displayNames") or summary.get("labels") or []
+    stats = [{"label": label, "value": value} for label, value in zip(labels, tour.get("stats") or [])
+             if label and value not in (None, "", "--")]
+
+    rows = {}
+    for group in overview.get("recentTournaments") or []:
+        if group.get("slug") != "pga":
+            continue
+        for event in group.get("eventsStats") or []:
+            event_id = numeric_id(event.get("id"))
+            played_on = _event_time(event.get("endDate") or event.get("date"))
+            competition = (event.get("competitions") or [{}])[0]
+            entry = (competition.get("competitors") or [{}])[0]
+            status = entry.get("status") or {}
+            if not event_id or not played_on or (status.get("type") or {}).get("state") != "post":
+                continue
+            score = entry.get("score") or {}
+            payout = next((stat.get("displayValue") for stat in entry.get("stats") or []
+                           if stat.get("name") == "amount"), None)
+            position = (status.get("position") or {}).get("displayName")
+            if status.get("displayValue") in {"CUT", "WD", "DQ", "DNS"}:
+                position = status["displayValue"]
+            rows[event_id] = {
+                "date": played_on, "name": event.get("shortName") or event.get("name"),
+                "position": position, "to_par": score.get("displayValue"), "strokes": score.get("value"),
+                "payout": payout if payout not in ("--", "-") else None,
+            }
+    return summary.get("displayName") or "Season stats", stats, sorted(
+        rows.values(), key=lambda row: row["date"], reverse=True,
+    )[:10]
 
 
 def get_player_log(sport: ExploreSport, player: dict) -> tuple[list[str], list[dict]]:
