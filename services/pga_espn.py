@@ -108,7 +108,7 @@ def _normalize_leaderboard_rows(
         round_strokes = {}
         round_to_par = {}
         round_holes = {}
-        tee_time = None
+        round_tee_times = {}
         linescores = comp.get("linescores") or []
         for rs in linescores:
             if not isinstance(rs, dict):
@@ -131,9 +131,11 @@ def _normalize_leaderboard_rows(
             holes = rs.get("linescores")
             if isinstance(holes, list):
                 round_holes[round_num] = len(holes)
-            if round_num == active_round:
-                tee_time = _parse_round_tee_time(rs)
+            round_tee_time = _parse_round_tee_time(rs)
+            if round_tee_time:
+                round_tee_times[round_num] = round_tee_time
 
+        tee_time = round_tee_times.get(active_round)
         holes_completed = round_holes.get(active_round)
         not_started = pending or holes_completed == 0 or (holes_completed is None and tee_time is not None)
         round_waiting = not_started and not any(round_holes.values())
@@ -155,34 +157,38 @@ def _normalize_leaderboard_rows(
             "round_holes": round_holes,
             "round_strokes": round_strokes,
             "round_to_par": round_to_par,
+            "round_tee_times": round_tee_times,
             "tee_time": tee_time,
             "waiting_to_start": round_waiting,
         }
         row["not_started"] = not_started
         rows.append(row)
 
-    # Sort: started by score, not-started by tee time (soonest first)
-    def sort_key(r):
-        is_not_started = r["waiting_to_start"]
-        if is_not_started:
-            # Not-started: sort by tee time (earliest first), then by name
-            return (True, _tee_time_sort_key(r.get("tee_time")), r["player"].get("name") or "")
-        else:
-            # Started: sort by score, then by name
-            return (False, r["score"]["to_par"] if r["score"]["to_par"] is not None else 999, r["player"].get("name") or "")
-    
-    rows.sort(key=sort_key)
-
-    rank = 0
-    prev_score = object()
-    for idx, row in enumerate(rows, start=1):
-        cur = row["score"]["to_par"]
-        if cur != prev_score:
-            rank = idx
-            prev_score = cur
-        row["position"] = None if row["waiting_to_start"] else rank
-
     return rows
+
+
+def _rank_leaderboard_rows(rows: list[dict]) -> None:
+    def sort_key(row):
+        name = row["player"].get("name") or ""
+        if row.get("player_status"):
+            return (2, 0, name)
+        if row["waiting_to_start"]:
+            return (1, _tee_time_sort_key(row["tee_time"]), name)
+        score = row["score"]["to_par"]
+        return (0, score if score is not None else float("inf"), name)
+
+    rows.sort(key=sort_key)
+    rank = 0
+    previous_score = object()
+    for index, row in enumerate(rows, start=1):
+        if row["waiting_to_start"] or row.get("player_status"):
+            row["position"] = None
+            continue
+        score = row["score"]["to_par"]
+        if score != previous_score:
+            rank = index
+            previous_score = score
+        row["position"] = rank
 
 
 def get_pga_scoreboard_snapshot(date_yyyymmdd: Optional[str] = None, timeout: int = 8) -> Snapshot:
@@ -224,6 +230,7 @@ def _active_round(status: dict, competitors: list[dict]) -> int:
 def get_pga_live_leaders(competition: dict, status: dict) -> list[dict]:
     competitors = competition.get("competitors") or []
     rows = _normalize_leaderboard_rows(competitors, _active_round(status, competitors))
+    _rank_leaderboard_rows(rows)
     ranked = [row for row in rows if row["position"] is not None and row["score"]["to_par"] is not None]
     counts = Counter(row["position"] for row in ranked)
     return [
@@ -253,17 +260,27 @@ def _pga_player_status(event_id: str, competition_id: str, player_id: str) -> st
         return None
 
 
-def _apply_pga_player_statuses(rows: list[dict], event: dict, competition: dict, tournament_tz: str) -> None:
+def _apply_pga_player_statuses(
+    rows: list[dict], event: dict, competition: dict, active_round: int, tournament_tz: str,
+) -> None:
     event_id = str(event.get("id") or "")
     competition_id = str(competition.get("id") or event_id)
     if not (event_id.isdigit() and competition_id.isdigit()):
         return
     venue_zone = {"PST": "America/Los_Angeles", "HST": "Pacific/Honolulu"}.get(tournament_tz, "America/New_York")
     venue_now = datetime.now(ZoneInfo(venue_zone)).replace(tzinfo=None)
+    round_in_progress = any(row["round_holes"].get(active_round) for row in rows)
     candidates = []
     for row in rows:
         player_id = str(row["player"]["id"] or "")
-        if not (row["not_started"] and row["tee_time"] and player_id.isdigit()):
+        if not player_id.isdigit() or row["round_holes"].get(active_round):
+            continue
+        if not row["tee_time"]:
+            last_played_round = max((round_no for round_no, holes in row["round_holes"].items() if holes), default=0)
+            if 0 < last_played_round < active_round and (round_in_progress or last_played_round < active_round - 1):
+                candidates.append((row, player_id))
+            continue
+        if not row["not_started"]:
             continue
         try:
             # The scoreboard time is venue-local even when its abbreviation differs.
@@ -279,7 +296,6 @@ def _apply_pga_player_statuses(rows: list[dict], event: dict, competition: dict,
             for (row, _), label in zip(candidates, statuses):
                 if label:
                     row["player_status"] = label
-                    row["position"] = None
 
 
 def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, timeout: int = 8) -> Dict[str, Any]:
@@ -305,9 +321,6 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
     leaderboard = _normalize_leaderboard_rows(competitors, active_round, pending=status.get("state") == "pre")
     total_count = len(leaderboard)
 
-    if limit > 0:
-        leaderboard = leaderboard[:limit]
-    
     # Detect tournament timezone from event name or default to EDT (most PGA tournaments are in EDT)
     event_name = (event.get("name") or "").upper()
     tournament_tz = "EDT"  # Default to EDT
@@ -317,7 +330,10 @@ def get_pga_leaderboard(date_yyyymmdd: Optional[str] = None, limit: int = 50, ti
     elif "LOS ANGELES" in event_name or "CALIFORNIA" in event_name:
         tournament_tz = "PST"
     if status.get("state") in ("in", "post"):
-        _apply_pga_player_statuses(leaderboard, event, competition, tournament_tz)
+        _apply_pga_player_statuses(leaderboard, event, competition, active_round, tournament_tz)
+    _rank_leaderboard_rows(leaderboard)
+    if limit > 0:
+        leaderboard = leaderboard[:limit]
 
     return {
         "date": date_yyyymmdd,

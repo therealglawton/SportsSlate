@@ -290,6 +290,38 @@ class ScoreboardTests(unittest.TestCase):
 
 
 class PgaTests(unittest.TestCase):
+    def test_withdrawn_player_sorts_last_without_counting_toward_rank_or_limit(self):
+        event = {
+            "id": "74",
+            "competitions": [{
+                "status": {"period": 2, "type": {"state": "in"}},
+                "competitors": [
+                    {"id": "1", "athlete": {"displayName": "Withdrawn"}, "score": "-10", "linescores": [
+                        {"period": 1, "linescores": [{}] * 18},
+                        {"period": 2, "statistics": {"categories": [{"stats": [
+                            {"displayValue": "Sat Nov 15 11:22:00 PST 2025"},
+                        ]}]}},
+                    ]},
+                    {"id": "2", "athlete": {"displayName": "Leader"}, "score": "-6"},
+                    {"id": "3", "athlete": {"displayName": "Challenger"}, "score": "-3"},
+                ],
+            }],
+        }
+        with (
+            patch.object(pga_espn, "get_pga_scoreboard_snapshot", return_value=Snapshot({"events": [event]}, 123)),
+            patch.object(pga_espn, "_pga_player_status", return_value="WD"),
+        ):
+            full = pga_espn.get_pga_leaderboard(limit=0)["leaderboard"]
+            limited = pga_espn.get_pga_leaderboard(limit=2)["leaderboard"]
+            event["competitions"][0]["status"]["period"] = 3
+            next_round = pga_espn.get_pga_leaderboard(limit=0)["leaderboard"]
+        self.assertEqual([(row["player"]["name"], row["position"]) for row in full],
+                         [("Leader", 1), ("Challenger", 2), ("Withdrawn", None)])
+        self.assertEqual(full[-1]["player_status"], "WD")
+        self.assertEqual(limited, full[:2])
+        self.assertIsNone(next_round[-1]["tee_time"])
+        self.assertEqual(next_round[-1]["player_status"], "WD")
+
     def test_thru_uses_active_round_and_waiting_leader_keeps_rank(self):
         event = {
             "id": "74", "name": "A golf tournament",
@@ -298,6 +330,9 @@ class PgaTests(unittest.TestCase):
                 "competitors": [
                     {"athlete": {"displayName": "Leader"}, "score": "-7", "linescores": [
                         {"period": 1, "linescores": [{}] * 18}, {"period": 2, "linescores": []},
+                        {"period": 3, "statistics": {"categories": [{"stats": [
+                            {"displayValue": "Sun Nov 16 12:30:00 PST 2025"},
+                        ]}]}},
                     ]},
                     {"athlete": {"displayName": "Challenger"}, "score": "-5", "linescores": [
                         {"period": 1, "linescores": [{}] * 18}, {"period": 2, "linescores": [{}] * 6},
@@ -312,6 +347,8 @@ class PgaTests(unittest.TestCase):
         leader, challenger = result["leaderboard"]
         self.assertEqual(leader["position"], 1)
         self.assertEqual(leader["holes_completed"], 0)
+        self.assertIsNone(leader["tee_time"])
+        self.assertEqual(leader["round_tee_times"], {3: "Sun Nov 16 12:30:00 PST 2025"})
         self.assertEqual(challenger["holes_completed"], 6)
         self.assertEqual(challenger["round_holes"], {1: 18, 2: 6})
 

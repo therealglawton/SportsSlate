@@ -2,6 +2,7 @@ const pgaRows = document.getElementById("rows");
 const pgaName = document.getElementById("eventName");
 const pgaDetail = document.getElementById("eventDetail");
 const pgaRounds = document.getElementById("roundSelect");
+const pgaThruHeading = document.getElementById("pgaThruHeading");
 let pgaLeaderboard = [];
 let pgaEventId = null;
 let pgaActiveRound = 1;
@@ -116,13 +117,17 @@ function pgaPlayerCell(player = {}) {
 function renderPgaRows() {
   if (!pgaRows) return;
   const selected = pgaSelectedRound || pgaActiveRound;
+  const futureRound = selected > pgaActiveRound;
+  const thruLabel = futureRound ? "Tee time" : "Thru";
+  if (pgaThruHeading) pgaThruHeading.textContent = thruLabel;
   const rows = document.createDocumentFragment();
   for (const golfer of pgaLeaderboard) {
     const activeRound = selected === pgaActiveRound;
     const holes = golfer.round_holes?.[selected] ?? (activeRound ? golfer.holes_completed : null);
     const score = golfer.waiting_to_start ? "—" : (golfer.score?.display || "—");
-    const roundScore = golfer.round_to_par?.[selected] ?? "—";
-    const thru = activeRound && golfer.player_status ? golfer.player_status
+    const roundScore = futureRound ? "—" : (golfer.round_to_par?.[selected] ?? "—");
+    const thru = (activeRound || futureRound) && golfer.player_status ? golfer.player_status
+      : futureRound ? pgaTeeTime(golfer.round_tee_times?.[selected])
       : activeRound && golfer.not_started && golfer.tee_time ? pgaTeeTime(golfer.tee_time) : (holes ?? "—");
     const row = document.createElement("tr");
     row.classList.toggle("not-started", Boolean(golfer.waiting_to_start));
@@ -130,7 +135,7 @@ function renderPgaRows() {
       pgaCell("Pos", String(golfer.position ?? "—")),
       pgaPlayerCell(golfer.player),
       pgaCell("To Par", score, scoreClass(score)),
-      pgaCell("Thru", String(thru)),
+      pgaCell(thruLabel, String(thru)),
       pgaCell("Round", String(roundScore), scoreClass(roundScore)),
     );
     rows.appendChild(row);
@@ -171,15 +176,21 @@ function renderPgaLeaderboard(data) {
 
   if (pgaRounds) {
     const state = event?.status?.state;
+    const nextRound = pgaActiveRound + 1;
+    const hasNextTeeTimes = state !== "post" && pgaLeaderboard.some(
+      golfer => !golfer.player_status && golfer.round_tee_times?.[nextRound],
+    );
+    const lastSelectableRound = hasNextTeeTimes ? nextRound : pgaActiveRound;
+    if (pgaSelectedRound > lastSelectableRound) pgaSelectedRound = null;
     pgaRounds.replaceChildren();
-    for (let round = 1; event && round <= Math.max(4, pgaActiveRound); round++) {
+    for (let round = 1; event && round <= Math.max(4, lastSelectableRound); round++) {
       const label = round > 4 ? "Playoff" : "Round " + round;
       const option = new Option(label, String(round));
-      option.disabled = round > pgaActiveRound || (state === "pre" && round > 1);
+      option.disabled = round > lastSelectableRound;
       pgaRounds.appendChild(option);
     }
     pgaRounds.value = String(pgaSelectedRound || pgaActiveRound);
-    pgaRounds.disabled = !event || state === "pre";
+    pgaRounds.disabled = !event || (state === "pre" && !hasNextTeeTimes);
   }
   renderPgaRows();
 }
