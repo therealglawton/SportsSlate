@@ -82,23 +82,38 @@
         <button id="tabPga" class="tab" type="button" role="tab" aria-selected="false">PGA</button>
         <button id="tabWvb" class="tab" type="button" role="tab" aria-selected="false" aria-label="Women’s college volleyball">WVB</button>
       </div>
-      <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog" aria-label="Choose sports">Sports</button>
+      <button id="chooseSports" class="secondary sport-picker-trigger" type="button" aria-haspopup="dialog" aria-controls="sportPicker" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="m10 3-.7 2.4a7 7 0 0 0-1.8 1L5.1 5.8l-2 3.4 1.8 1.8a7 7 0 0 0 0 2l-1.8 1.8 2 3.4 2.4-.6a7 7 0 0 0 1.8 1L10 21h4l.7-2.4a7 7 0 0 0 1.8-1l2.4.6 2-3.4-1.8-1.8a7 7 0 0 0 0-2l1.8-1.8-2-3.4-2.4.6a7 7 0 0 0-1.8-1L14 3z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </button>
     </div>
 
     <dialog id="sportPicker" class="sport-picker" aria-labelledby="sportPickerTitle">
       <form id="sportPickerForm" method="dialog">
-        <h2 id="sportPickerTitle">Sports to show</h2>
-        <div class="sport-picker-options">
-          <label><input type="checkbox" name="sport" value="mlb" autofocus> MLB</label>
-          <label><input type="checkbox" name="sport" value="nfl"> NFL</label>
-          <label><input type="checkbox" name="sport" value="cfb"> College football</label>
-          <label><input type="checkbox" name="sport" value="cbb"> College basketball</label>
-          <label><input type="checkbox" name="sport" value="nba"> NBA</label>
-          <label><input type="checkbox" name="sport" value="nhl"> NHL</label>
-          <label><input type="checkbox" name="sport" value="mch"> Men’s college hockey</label>
-          <label><input type="checkbox" name="sport" value="pga"> PGA Tour</label>
-          <label><input type="checkbox" name="sport" value="wvb"> Women’s college volleyball</label>
-        </div>
+        <h2 id="sportPickerTitle">Settings</h2>
+        <fieldset class="sport-picker-section">
+          <legend>Game cards</legend>
+          <div class="sport-picker-options game-card-options">
+            <label><input type="radio" name="game-card-view" value="compact" checked autofocus> Compact</label>
+            <label><input type="radio" name="game-card-view" value="expanded"> Expanded</label>
+          </div>
+        </fieldset>
+        <fieldset class="sport-picker-section">
+          <legend>Sports to show</legend>
+          <div class="sport-picker-options">
+            <label><input type="checkbox" name="sport" value="mlb"> MLB</label>
+            <label><input type="checkbox" name="sport" value="nfl"> NFL</label>
+            <label><input type="checkbox" name="sport" value="cfb"> College football</label>
+            <label><input type="checkbox" name="sport" value="cbb"> College basketball</label>
+            <label><input type="checkbox" name="sport" value="nba"> NBA</label>
+            <label><input type="checkbox" name="sport" value="nhl"> NHL</label>
+            <label><input type="checkbox" name="sport" value="mch"> Men’s college hockey</label>
+            <label><input type="checkbox" name="sport" value="pga"> PGA Tour</label>
+            <label><input type="checkbox" name="sport" value="wvb"> Women’s college volleyball</label>
+          </div>
+        </fieldset>
         <p id="sportPickerError" class="sport-picker-error" role="status" hidden>Choose at least one sport.</p>
         <div class="sport-picker-actions">
           <button id="cancelSportPicker" class="secondary" type="button">Cancel</button>

@@ -376,7 +376,11 @@ body {
 }
 
 .sport-picker-trigger {
-  white-space: nowrap;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
 }
 
 .sport-picker {
@@ -398,6 +402,24 @@ body {
   margin: 0 0 12px;
   font-size: 20px;
 }
+
+.sport-picker-section {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sport-picker-section + .sport-picker-section { margin-top: 14px; }
+
+.sport-picker-section legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sport-picker-options.game-card-options { grid-template-columns: 1fr 1fr; }
 
 .sport-picker-options {
   display: grid;
@@ -1383,9 +1405,45 @@ html.future td.thrill {
   display: block;
 }
 
+.game-card .matchup-score-team .cfb-team-with-logo {
+  gap: 5px;
+  max-width: 100%;
+}
+
 .game-card .matchup-score-team .cfb-team-label {
   font: inherit;
+  font-size: 14px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+html:not(.expanded-game-cards) .game-card .matchup-scoreboard {
+  container: compact-scoreboard / inline-size;
+}
+
+html:not(.expanded-game-cards) .game-card .matchup-score-team .matchup-abbreviation {
+  white-space: nowrap;
+}
+
+.game-card .matchup-full-name,
+.expanded-game-facts {
+  display: none;
+}
+
+html.expanded-game-cards .game-card .matchup-compact-name { display: none; }
+html.expanded-game-cards .game-card .matchup-full-name { display: inline; }
+
+html.expanded-game-cards .game-card .matchup-score-team .cfb-team-label {
+  font-size: 16px;
+  overflow-wrap: break-word;
+}
+
+html.expanded-game-cards .expanded-game-facts {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
 }
 
 .game-card .matchup-score-team .cfb-team-logo {
@@ -1400,6 +1458,17 @@ html.future td.thrill {
 
 .game-card .matchup-score-value {
   font-size: 18px;
+}
+
+@container compact-scoreboard (max-width: 135px) {
+  .game-card .matchup-score-row { gap: 4px; }
+  .game-card .matchup-score-team .cfb-team-with-logo { gap: 3px; }
+  .game-card .matchup-score-team .cfb-team-logo { width: 16px; height: 16px; }
+  .game-card .matchup-score-team .matchup-abbreviation {
+    font-size: clamp(10px, 11cqi, 14px);
+    letter-spacing: -0.02em;
+  }
+  .game-card .matchup-score-row .matchup-score-value { font-size: clamp(14px, 14cqi, 18px); }
 }
 
 .live-now-pga-leaders {
@@ -1971,6 +2040,7 @@ html.future .game-card.future-cbb-card {
 
 html.future .future-cbb-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -2268,6 +2338,17 @@ html.future .future-cbb-card .meta-row .network {
     grid-template-columns: 1fr;
   }
 }
+
+html.expanded-game-cards #cardBoard {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+}
+
+html.expanded-game-cards #cardBoard .game-card {
+  aspect-ratio: auto;
+  padding: 16px;
+}
+
+html.expanded-game-cards .matchup-score-row { min-height: 40px; }
 
 @supports (padding: env(safe-area-inset-left)) {
   .container {

@@ -568,6 +568,7 @@ def get_mlb_games(
             "home": home,
             "away": away,
             "channels": channels,
+            "venue": (comp.get("venue") or {}).get("fullName") or "",
             "live": live,
             "home_probable": home_probable,
             "away_probable": away_probable,

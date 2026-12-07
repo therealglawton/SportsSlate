@@ -262,6 +262,7 @@ def parse_games(
         home_full_name = away_full_name = None
         home_score = away_score = None
         ranks = {}
+        abbreviations = {}
         home_conf = {"id": "", "name": "", "short": ""}
         away_conf = {"id": "", "name": "", "short": ""}
         home_team_id = ""
@@ -286,8 +287,11 @@ def parse_games(
             tid = team.get("id")
             tid = str(tid) if tid else ""
             side = c.get("homeAway")
-            if football and side in ("home", "away"):
-                football_teams[side] = (tid, _football_text(team.get("abbreviation")))
+            if side in ("home", "away"):
+                abbreviation = _football_text(team.get("abbreviation"))
+                abbreviations[side] = abbreviation
+                if football:
+                    football_teams[side] = (tid, abbreviation)
 
             score_raw = c.get("score")
             if isinstance(score_raw, dict):
@@ -356,6 +360,8 @@ def parse_games(
             "home": home,
             "away_full_name": away_full_name,
             "home_full_name": home_full_name,
+            "away_abbr": abbreviations.get("away", ""),
+            "home_abbr": abbreviations.get("home", ""),
             "away_rank": ranks.get("away"),
             "home_rank": ranks.get("home"),
             "away_team_id": away_team_id,
@@ -392,13 +398,13 @@ def parse_games(
                 NCAA_VOLLEYBALL_TOURNAMENT.search(note) for note in event_notes
             )
             game["season_year"] = (ev.get("season") or {}).get("year")
-            game["venue"] = (comp.get("venue") or {}).get("fullName") or ""
         elif is_pregame(stype):
             odds = read_pregame_odds(comp.get("odds") or [], comp.get("competitors") or [])
             if odds:
                 game["pregame_odds"] = odds
-        if college_hockey:
-            game["venue"] = (comp.get("venue") or {}).get("fullName") or ""
+        venue = (comp.get("venue") or {}).get("fullName") or ""
+        if venue or volleyball or college_hockey:
+            game["venue"] = venue
         situation = comp.get("situation")
         at_halftime = stype.get("name") == "STATUS_HALFTIME" or _football_text(status_detail).casefold() == "halftime"
         if football and stype.get("state") == "in" and isinstance(situation, dict) and situation and not at_halftime:

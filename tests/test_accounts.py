@@ -108,7 +108,7 @@ class AccountTests(unittest.TestCase):
         ):
             self.assertEqual(second_browser.get("/preferences").json(), {"preferences": legacy})
             football = {"cfb_division": "all", "cfb_conference": "p4:bigten"}
-            basketball = {"cbb_min_thrill": 60, "cbb_conference": "conf:7"}
+            basketball = {"cbb_min_thrill": 60, "cbb_conference": "conf:7", "game_card_view": "expanded"}
             self.assertEqual(second_browser.patch("/preferences", headers=origin, json=football).status_code, 200)
             self.assertEqual(self.client.patch("/preferences", headers=origin, json=basketball).status_code, 200)
             expected = {**legacy, **football, **basketball}
@@ -123,7 +123,7 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(other_account.patch("/preferences", headers=stale_tab, json=football).status_code, 409)
             self.assertEqual(other_account.get("/preferences").json(), {"preferences": {}})
             for invalid in ({"date": "2026-12-04"}, {"visible_sports": []}, {"cfb_division": "d3"},
-                            {"cbb_min_thrill": 41}, {"live_major_only": "true"}):
+                            {"cbb_min_thrill": 41}, {"live_major_only": "true"}, {"game_card_view": "large"}):
                 self.assertEqual(self.client.patch("/preferences", headers=origin, json=invalid).status_code, 422)
 
     def test_team_search_distinguishes_school_programs_and_handles_a_feed_outage(self):

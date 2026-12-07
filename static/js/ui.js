@@ -17,6 +17,7 @@ const STORAGE_KEY_SPORT = "sportsSlate_sport";
 const STORAGE_KEY_DATE = "sportsSlate_date";
 const STORAGE_KEY_VISIBLE_SPORTS = "sportsSlate_visibleSports";
 const STORAGE_KEY_LIVE_MAJOR_ONLY = "sportsSlate_liveMajorOnly";
+const STORAGE_KEY_GAME_CARD_VIEW = "sportsSlate_gameCardView";
 const SPORT_TABS = {
   mlb: "tabMlb",
   nfl: "tabNfl",
@@ -36,6 +37,7 @@ const state = {
   sport: "live",
   visibleSports: ALL_SPORTS,
   liveMajorOnly: false,
+  gameCardView: "compact",
   games: [],            // Basketball, football, and hockey games
   mlbGames: [],         // MLB games
   predictionsAvailable: false,
@@ -115,6 +117,8 @@ function guestScoreboardPreferences() {
   const sports = getPersistedVisibleSports(null);
   if (sports) preferences.visible_sports = sports;
   try {
+    const cardView = localStorage.getItem(STORAGE_KEY_GAME_CARD_VIEW);
+    if (cardView === "compact" || cardView === "expanded") preferences.game_card_view = cardView;
     const majorOnly = localStorage.getItem(STORAGE_KEY_LIVE_MAJOR_ONLY);
     if (majorOnly === "true" || majorOnly === "false") {
       preferences.live_major_only = majorOnly === "true";
@@ -125,7 +129,13 @@ function guestScoreboardPreferences() {
   return preferences;
 }
 
+function setGameCardView(view) {
+  state.gameCardView = view === "expanded" ? "expanded" : "compact";
+  document.documentElement.classList.toggle("expanded-game-cards", state.gameCardView === "expanded");
+}
+
 function applyScoreboardPreferences(preferences) {
+  setGameCardView(preferences.game_card_view);
   const visibleSports = preferences.visible_sports ?? ALL_SPORTS;
   const sportsChanged = state.visibleSports.join(",") !== visibleSports.join(",");
   const majorOnly = preferences.live_major_only ?? false;
@@ -236,6 +246,9 @@ function saveScoreboardPreferences(changes) {
   try {
     if ("visible_sports" in changes) {
       localStorage.setItem(STORAGE_KEY_VISIBLE_SPORTS, JSON.stringify(changes.visible_sports));
+    }
+    if ("game_card_view" in changes) {
+      localStorage.setItem(STORAGE_KEY_GAME_CARD_VIEW, changes.game_card_view);
     }
     if ("live_major_only" in changes) {
       localStorage.setItem(STORAGE_KEY_LIVE_MAJOR_ONLY, String(changes.live_major_only));
@@ -363,6 +376,7 @@ function wireSportPicker() {
     for (const choice of choices) {
       choice.checked = state.visibleSports.includes(choice.value);
     }
+    form.elements.namedItem("game-card-view").value = state.gameCardView;
     updateValidation();
     dialog.showModal();
   });
@@ -370,14 +384,26 @@ function wireSportPicker() {
   form.addEventListener("change", updateValidation);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const selected = new FormData(form).getAll("sport");
+    const values = new FormData(form);
+    const selected = values.getAll("sport");
     const visibleSports = ALL_SPORTS.filter((sport) => selected.includes(sport));
     if (!visibleSports.length) return;
 
-    state.visibleSports = visibleSports;
-    saveScoreboardPreferences({ visible_sports: visibleSports });
+    const changes = {};
+    const cardView = values.get("game-card-view");
+    if (cardView !== state.gameCardView) {
+      setGameCardView(cardView);
+      changes.game_card_view = state.gameCardView;
+    }
+    const sportsChanged = state.visibleSports.join(",") !== visibleSports.join(",");
+    if (sportsChanged) {
+      state.visibleSports = visibleSports;
+      changes.visible_sports = visibleSports;
+    }
+    if (Object.keys(changes).length) saveScoreboardPreferences(changes);
 
     dialog.close();
+    if (!sportsChanged) return;
     if (state.sport === "live") {
       renderSportTabs();
       loadGames();
@@ -811,10 +837,22 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
     row.className = "matchup-score-row";
     const team = document.createElement("span");
     team.className = "matchup-score-team";
-    const name = rankedTeamName(game, side) || (side === "away" ? "Away" : "Home");
+    const abbreviation = game[side + "_abbr"];
+    const shortName = rankedTeamName(game, side, abbreviation || game[side]) || gameTeamName(game, side);
+    const fullName = gameTeamName(game, side);
     const logo = game[side + "_logo"];
-    if (logo) team.appendChild(buildFootballTeamWithLogo(name, logo));
-    else team.textContent = name;
+    const identity = buildFootballTeamWithLogo(shortName, logo);
+    const shortLabel = identity.lastElementChild;
+    if (abbreviation) shortLabel.classList.add("matchup-abbreviation");
+    if (shortName !== fullName) {
+      identity.title = fullName;
+      shortLabel.classList.add("matchup-compact-name");
+      const fullLabel = document.createElement("span");
+      fullLabel.className = "cfb-team-label matchup-full-name";
+      fullLabel.textContent = fullName;
+      identity.appendChild(fullLabel);
+    }
+    team.appendChild(identity);
     if (game.football_live?.possession === side) {
       const possession = document.createElement("span");
       possession.className = "football-possession";
@@ -831,6 +869,29 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
     board.appendChild(row);
   }
   return board;
+}
+
+function appendExpandedGameFacts(card, game, sport) {
+  const facts = [];
+  if (game.venue) facts.push(game.venue);
+  if (isGamePregame(game)) {
+    if (game.kp_found && Number.isFinite(game.kp_home_wp)) {
+      const favored = gameTeamName(game, game.kp_home_wp >= 50 ? "home" : "away");
+      facts.push(favored + " · " + fmtPct(winnerWP(game)) + " to win");
+    }
+    if (Number.isFinite(game.pregame_odds?.total)) facts.push("O/U " + game.pregame_odds.total);
+  }
+  if (game.match_round && !["cfb", "mch", "wvb"].includes(sport)) facts.push(game.match_round);
+  if (!facts.length) return;
+
+  const details = document.createElement("span");
+  details.className = "expanded-game-facts";
+  for (const fact of facts) {
+    const line = document.createElement("span");
+    line.textContent = fact;
+    details.appendChild(line);
+  }
+  card.appendChild(details);
 }
 
 function appendCollegeBasketballMatchup(card, game, started) {
@@ -1135,6 +1196,7 @@ function renderCards(games) {
 
     if (isFootball && !futureMode && stateCls === "live") {
       renderFootballLiveCard(card, g);
+      appendExpandedGameFacts(card, g, state.sport);
       board.appendChild(card);
       continue;
     }
@@ -1174,6 +1236,7 @@ function renderCards(games) {
         card.appendChild(head);
         appendCollegeBasketballMatchup(card, g, stateCls !== "upcoming");
         appendPregameSpread(card, state.sport, g);
+        appendExpandedGameFacts(card, g, state.sport);
         card.appendChild(meta);
 
         board.appendChild(card);
@@ -1203,6 +1266,7 @@ function renderCards(games) {
       card.appendChild(buildMatchupScoreboard(g, null));
       appendPregameSpread(card, state.sport, g);
       if (isVolleyball || state.sport === "cfb" || state.sport === "mch") appendGameContext(card, g, state.sport);
+      appendExpandedGameFacts(card, g, state.sport);
       card.appendChild(meta);
 
       board.appendChild(card);
@@ -1246,6 +1310,7 @@ function renderCards(games) {
       card.appendChild(probDiv);
     }
     appendPregameSpread(card, state.sport, g);
+    appendExpandedGameFacts(card, g, state.sport);
     card.appendChild(footer);
 
     board.appendChild(card);
@@ -1610,6 +1675,7 @@ function renderMlbCards(games) {
     const detailsGame = {
       event_id: g.id, url: href, away, home,
       away_full_name: g.away?.name, home_full_name: g.home?.name,
+      away_abbr: g.away?.abbr, home_abbr: g.home?.abbr, venue: g.venue,
       away_score: g.away?.score, home_score: g.home?.score,
       away_logo: g.away?.logo, home_logo: g.home?.logo,
       status_state: g.state, status_name: g.status_name, status_detail: g.status,
@@ -1643,6 +1709,7 @@ function renderMlbCards(games) {
       card.appendChild(matchup);
     }
     if (!isPostponed) appendPregameSpread(card, "mlb", detailsGame);
+    appendExpandedGameFacts(card, detailsGame, "mlb");
 
     // Live details block
     if (g.state === "in") {
@@ -2188,6 +2255,7 @@ function renderLiveSlate(data) {
     if (game.pga_leaders?.length) card.appendChild(buildLivePgaLeaders(game.pga_leaders));
     if (["wvb", "cfb", "mch"].includes(game.sport)) appendGameContext(card, detailsGame, game.sport);
     appendPregameSpread(card, game.sport, detailsGame);
+    appendExpandedGameFacts(card, detailsGame, game.sport);
     if (game.network) {
       const network = document.createElement("span");
       network.className = "live-now-network";
@@ -2400,6 +2468,7 @@ function boot() {
   const guestPreferences = guestScoreboardPreferences();
   state.visibleSports = guestPreferences.visible_sports ?? ALL_SPORTS;
   state.liveMajorOnly = guestPreferences.live_major_only ?? false;
+  setGameCardView(guestPreferences.game_card_view);
   wireTabs();
   wireSportPicker();
   wireGameDetails();

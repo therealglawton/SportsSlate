@@ -88,6 +88,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "home": game["home"],
                 "away_full_name": game["away_full_name"],
                 "home_full_name": game["home_full_name"],
+                "away_abbr": game["away_abbr"],
+                "home_abbr": game["home_abbr"],
                 "away_rank": game["away_rank"],
                 "home_rank": game["home_rank"],
                 "url": mlb_game_url(game["event_id"]) if sport == "mlb" else espn_game_url(game["event_id"], sport),
@@ -109,9 +111,9 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 cards[-1]["pregame_odds"] = game["pregame_odds"]
             if "football_live" in game:
                 cards[-1]["football_live"] = game["football_live"]
-            if sport in ("cfb", "mch") and game.get("match_round"):
+            if game.get("match_round"):
                 cards[-1]["match_round"] = game["match_round"]
-            if sport == "mch" and game.get("venue"):
+            if game.get("venue"):
                 cards[-1]["venue"] = game["venue"]
             if sport == "wvb":
                 cards[-1].update(

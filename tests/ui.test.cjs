@@ -120,6 +120,7 @@ test("college basketball rows pair each team with its own actual or projected sc
     function element() {
       return {
         children: [], classList: { add() {} },
+        get lastElementChild() { return this.children.at(-1); },
         appendChild(child) { this.children.push(child); },
         prepend(child) { this.children.unshift(child); },
       };
@@ -132,11 +133,15 @@ test("college basketball rows pair each team with its own actual or projected sc
       return {
         projection: board.children.find(child => child.className === "matchup-projection-label")?.textContent ?? null,
         rows: board.children.filter(child => child.className === "matchup-score-row")
-          .map(row => row.children.map(cell => cell.textContent)),
+          .map(row => {
+            const [team, score] = row.children;
+            return [team.children[0].children.map(label => label.textContent), score?.textContent ?? null];
+          }),
       };
     }
     const game = {
-      away: "Arizona", away_rank: 6, home: "St. John's", home_rank: 15,
+      away: "Arizona", away_abbr: "ARIZ", away_full_name: "Arizona Wildcats", away_rank: 6,
+      home: "St. John's", home_rank: 15,
       status_state: "pre", away_score: 0, home_score: 13,
       kp_found: true, kp_away_pred: 81, kp_home_pred: 86, kp_home_wp: 68,
     };
@@ -148,9 +153,9 @@ test("college basketball rows pair each team with its own actual or projected sc
   `, context);
 
   assert.deepEqual(JSON.parse(parsed), [
-    { projection: "Projected score", rows: [["#6 Arizona", "81"], ["#15 St. John's", "86"]] },
-    { projection: null, rows: [["#6 Arizona", "0"], ["#15 St. John's", "13"]] },
-    { projection: null, rows: [["#6 Arizona"], ["#15 St. John's"]] },
+    { projection: "Projected score", rows: [[["#6 ARIZ", "#6 Arizona Wildcats"], "81"], [["#15 St. John's"], "86"]] },
+    { projection: null, rows: [[["#6 ARIZ", "#6 Arizona Wildcats"], "0"], [["#15 St. John's"], "13"]] },
+    { projection: null, rows: [[["#6 ARIZ", "#6 Arizona Wildcats"], null], [["#15 St. John's"], null]] },
   ]);
 });
 
@@ -241,6 +246,7 @@ test("signed-in preferences import guest choices, retry edits, and restore guest
     (async () => {
       const requests = [];
       const local = { sportsSlate_visibleSports: '["cfb","cbb"]', sportsSlate_liveMajorOnly: "true" };
+      local.sportsSlate_gameCardView = "expanded";
       const server = {};
       let initialized;
       let fail = true;
@@ -268,23 +274,23 @@ test("signed-in preferences import guest choices, retry edits, and restore guest
       await signIn;
       const afterFailure = state.filters.cfb.division;
       fail = false;
-      await saveScoreboardPreferences({ cbb_min_thrill: 60, live_major_only: false });
-      const afterSave = [state.filters.cfb.division, state.filters.cbb.minThrill, state.liveMajorOnly];
+      await saveScoreboardPreferences({ cbb_min_thrill: 60, live_major_only: false, game_card_view: "compact" });
+      const afterSave = [state.filters.cfb.division, state.filters.cbb.minThrill, state.liveMajorOnly, state.gameCardView];
       setScoreboardPreferencesAccount(null);
       return JSON.stringify({
         initialized, afterFailure, afterSave, local, server,
-        guest: [state.visibleSports, state.filters.cfb.division, state.filters.cbb.minThrill, state.liveMajorOnly],
+        guest: [state.visibleSports, state.filters.cfb.division, state.filters.cbb.minThrill, state.liveMajorOnly, state.gameCardView],
         methods: requests.map((request) => request[1]),
       });
     })()
   `, context);
   assert.deepEqual(JSON.parse(result), {
-    initialized: { visible_sports: ["cfb", "cbb"], live_major_only: true },
+    initialized: { visible_sports: ["cfb", "cbb"], game_card_view: "expanded", live_major_only: true },
     afterFailure: "all",
-    afterSave: ["all", 60, false],
-    local: { sportsSlate_visibleSports: '["cfb","cbb"]', sportsSlate_liveMajorOnly: "true" },
-    server: { visible_sports: ["cfb", "cbb"], live_major_only: false, cfb_division: "all", cbb_min_thrill: 60 },
-    guest: [["cfb", "cbb"], "fbs", 0, true],
+    afterSave: ["all", 60, false, "compact"],
+    local: { sportsSlate_visibleSports: '["cfb","cbb"]', sportsSlate_liveMajorOnly: "true", sportsSlate_gameCardView: "expanded" },
+    server: { visible_sports: ["cfb", "cbb"], live_major_only: false, cfb_division: "all", cbb_min_thrill: 60, game_card_view: "compact" },
+    guest: [["cfb", "cbb"], "fbs", 0, true, "expanded"],
     methods: ["GET", "PATCH", "PATCH", "PATCH"],
   });
 });

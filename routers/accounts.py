@@ -34,6 +34,7 @@ class PreferenceChange(BaseModel):
 
     visible_sports: list[Sport] | None = Field(default=None, min_length=1, max_length=len(SPORTS))
     live_major_only: StrictBool | None = None
+    game_card_view: Literal["compact", "expanded"] | None = None
     cbb_min_thrill: Literal[0, 40, 50, 60, 70, 80] | None = None
     cbb_conference: str | None = Field(default=None, pattern=r"^(?:hi|mid|conf:[0-9]{1,20})?$")
     cfb_conference: Literal["", "p4", "nonp4", "p4:acc", "p4:big12", "p4:bigten", "p4:sec"] | None = None
