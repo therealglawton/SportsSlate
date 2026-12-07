@@ -12,6 +12,7 @@ from services.explore import (
     get_golfer_activity, get_player, get_player_log, get_standings, get_team,
 )
 from services.directory_search import search_directory
+from services.rankings import COLLEGE_POLLS, RANKING_SPORTS, get_college_poll, get_power_rankings
 
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parents[1] / "templates"))
@@ -58,7 +59,7 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
         return TEMPLATES.TemplateResponse(
             request, "explore.html", {
                 "view": view, "version": version, "leagues": LEAGUES, "standings_leagues": STANDINGS_LEAGUES,
-                "accounts_enabled": accounts_enabled, **context,
+                "accounts_enabled": accounts_enabled, "ranking_sports": RANKING_SPORTS, **context,
             },
             status_code=status, headers={"Cache-Control": "no-cache"},
         )
@@ -118,6 +119,23 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
         return page(request, "standings", title="Standings", sport=sport, division=division,
                     divisions=FOOTBALL_DIVISIONS, group=group, group_prefix=group_prefix, data=data, hierarchy=hierarchy,
                     supports_wild_card=supports_wild_card, wild_card=wild_card)
+
+    @router.get("/rankings", include_in_schema=False)
+    def rankings(request: Request, sport: ExploreSport = "cbb", poll: str = Query(default="", max_length=30)):
+        polls = COLLEGE_POLLS.get(sport, {})
+        selected = poll if poll in polls else next(iter(polls), "")
+        use_fallback = sport == "cfb" and selected == "cfp" and poll not in polls
+        error = ""
+        try:
+            data = get_college_poll(sport, selected) if polls else get_power_rankings(sport)
+            if use_fallback and data is None:
+                selected = "ap"
+                data = get_college_poll(sport, selected)
+        except FeedUnavailable:
+            data = None
+            error = "Rankings are temporarily unavailable. Try again in a moment."
+        return page(request, "rankings", title="Rankings", sport=sport, polls=polls, poll=selected,
+                    data=data, error=error)
 
     @router.get("/teams/{sport}/{team_id}", include_in_schema=False)
     def team(

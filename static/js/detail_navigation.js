@@ -25,8 +25,9 @@
   }
   if (!back && backLink && location.pathname.startsWith("/teams/")) {
     const referrer = new URL(document.referrer || "/", location.origin);
-    if (referrer.origin === location.origin && referrer.pathname === "/standings") {
-      back = { url: referrer.pathname + referrer.search, label: "Back to Standings", steps: null };
+    const parentLabel = { "/standings": "Back to Standings", "/rankings": "Back to Rankings" }[referrer.pathname];
+    if (referrer.origin === location.origin && parentLabel) {
+      back = { url: referrer.pathname + referrer.search, label: parentLabel, steps: null };
       save({ back });
     }
   }
@@ -72,7 +73,7 @@
     const team = document.getElementById("main").dataset.detailTeam;
     const nextBack = parent ? {
       url: current(),
-      label: { roster: "Back to Roster", standings: "Back to Standings" }[parent] || "Back to " + team,
+      label: { roster: "Back to Roster", standings: "Back to Standings", rankings: "Back to Rankings" }[parent] || "Back to " + team,
       steps: 1,
     } : back && { ...back, steps: back.steps === null ? null : back.steps + 1 };
     if (!nextBack) return;

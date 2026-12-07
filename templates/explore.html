@@ -39,7 +39,7 @@
   <script defer src="/static/js/directory_search.js?v={{ version }}"></script>
   {% endif %}
   <script defer src="/static/js/pwa.js?v={{ version }}"></script>
-  {% if view in ("team", "player", "standings") %}
+  {% if view in ("team", "player", "standings", "rankings") %}
   <script defer src="/static/js/detail_navigation.js?v={{ version }}"></script>
   {% endif %}
   {% if view == "team" and accounts_enabled %}
@@ -48,6 +48,8 @@
   {% endif %}
   {% if view == "standings" %}
   <script defer src="/static/js/standings.js?v={{ version }}"></script>
+  {% elif view == "rankings" %}
+  <script defer src="/static/js/rankings.js?v={{ version }}"></script>
   {% endif %}
 </head>
 <body>
@@ -57,6 +59,7 @@
       <nav class="explore-nav" aria-label="Explore">
         <a href="/explore"{% if view in ("explore", "team", "player") %} aria-current="page"{% endif %}>Search</a>
         <a href="/standings{% if sport is defined and sport in standings_leagues %}?sport={{ sport }}{% endif %}"{% if view == "standings" %} aria-current="page"{% endif %}>Standings</a>
+        <a href="/rankings{% if sport is defined and sport in ranking_sports %}?sport={{ sport }}{% endif %}"{% if view == "rankings" %} aria-current="page"{% endif %}>Rankings</a>
       </nav>
     </header>
     <main id="main"{% if view == "team" %} data-detail-team="{{ title }}"{% endif %}>
@@ -227,6 +230,61 @@
             <dl class="metrics">{% for item in data.stats %}<div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>{% endfor %}</dl>
           </section>
         {% else %}<p class="empty">Season stats aren’t available for this player.</p>{% endif %}
+        {% endif %}
+      {% elif view == "rankings" %}
+        <h1>Rankings</h1>
+        <form id="rankingsFilters" action="/rankings" class="standings-controls">
+          <select name="sport" aria-label="Rankings sport">
+            {% for code in ranking_sports %}
+              <option value="{{ code }}"{% if code == sport %} selected{% endif %}>{{ leagues[code] }}</option>
+            {% endfor %}
+          </select>
+          {% if polls|length > 1 %}
+            <select name="poll" aria-label="Poll">
+              {% for code, label in polls.items() %}
+                <option value="{{ code }}"{% if code == poll %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          {% endif %}
+          <button class="rankings-submit" type="submit">Show</button>
+        </form>
+        {% if data %}
+          {% set has_records = data.rows|selectattr("record")|list %}
+          <section aria-labelledby="rankingEdition">
+            <div class="rankings-edition">
+              <div>
+                <h2 id="rankingEdition">{{ data.title }}</h2>
+                {% if data.date %}<p class="subtle">{{ data.date }}</p>{% endif %}
+              </div>
+              <a class="name-link" href="{{ data.source }}">View on ESPN <span aria-hidden="true">↗</span></a>
+            </div>
+            <div class="standings-table">
+              <table class="ranking-table" aria-labelledby="rankingEdition">
+                <thead><tr>
+                  <th scope="col">Rank</th>
+                  <th scope="col">Team</th>
+                  {% if has_records %}<th scope="col">Record</th>{% endif %}
+                  {% if data.poll %}<th scope="col">Previous</th>{% endif %}
+                </tr></thead>
+                <tbody>
+                  {% for row in data.rows %}
+                    <tr>
+                      <td class="ranking-position">{{ row.rank }}</td>
+                      <th scope="row">
+                        {% if row.team.id %}<a class="name-link standings-team" data-detail-parent="rankings" href="/teams/{{ sport }}/{{ row.team.id }}">
+                          {{ logo(row.team.logo) }}<span>{{ row.team.name }}</span>
+                        </a>{% else %}{{ row.team.name }}{% endif %}
+                      </th>
+                      {% if has_records %}<td>{{ row.record or "—" }}</td>{% endif %}
+                      {% if data.poll %}<td>{{ row.previous if row.previous is not none else "—" }}</td>{% endif %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        {% else %}
+          <p class="empty">{{ error or "This poll hasn’t published a ranking." }}</p>
         {% endif %}
       {% elif view == "standings" %}
         <div class="standings-heading">

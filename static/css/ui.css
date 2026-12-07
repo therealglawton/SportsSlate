@@ -578,11 +578,13 @@ html.cfb #thrillGroup {
 }
 
 .nfl-week-strip {
+  --week-tile-width: max(93px, calc(100% / 7));
   position: relative;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: max(93px, calc(100% / 7));
+  display: flex;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pinch-zoom;
   scrollbar-width: none;
 }
 
@@ -605,6 +607,8 @@ html.cfb #thrillGroup {
 
 .nfl-week-button {
   display: grid;
+  flex: 0 0 var(--week-tile-width);
+  min-inline-size: min-content;
   align-content: center;
   justify-items: center;
   gap: 3px;
@@ -660,7 +664,7 @@ html.cfb #thrillGroup {
 
 @media (max-width: 640px) {
   .nfl-week-navigation { padding-inline: 4px; }
-  .nfl-week-strip { grid-auto-columns: max(64px, calc(100% / 3)); }
+  .nfl-week-strip { --week-tile-width: max(64px, calc(100% / 3)); }
 }
 
 .nfl-week-day,

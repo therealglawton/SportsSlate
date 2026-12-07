@@ -214,3 +214,26 @@ tbody tr:last-child > * { border-bottom: 0; }
 @media (display-mode: standalone) {
   :where(*) { touch-action: pan-x pan-y; }
 }
+
+.rankings-edition {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 10px;
+}
+
+.rankings-edition h2, .rankings-edition p { margin: 0; }
+.rankings-edition .subtle { margin-top: 3px; }
+.rankings-edition .name-link { font-size: 0.875rem; }
+.rankings-submit[hidden] { display: none; }
+
+.ranking-table { min-width: 0; font-variant-numeric: tabular-nums; }
+.ranking-table :is(th, td):first-child { width: 1%; text-align: center; }
+.ranking-table :is(th, td):nth-child(2) { text-align: left; }
+.ranking-position { font-weight: 750; color: var(--link); }
+
+@media (max-width: 390px) {
+  .explore-nav { gap: 10px; }
+}

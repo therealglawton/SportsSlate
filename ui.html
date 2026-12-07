@@ -35,10 +35,21 @@
         <div id="directoryPopover" class="directory-popover" hidden>
           <div id="directorySuggestions" role="listbox" aria-label="Search suggestions" hidden></div>
           <p id="directoryMessage" class="directory-message" role="status" hidden></p>
-          <div class="directory-search-links">
-            <a id="directoryAllResults" href="/explore" hidden>All results</a>
-            <a href="/standings">Standings</a>
-          </div>
+          <a id="directoryAllResults" class="directory-view-results" href="/explore" hidden>All results</a>
+          <nav class="directory-shortcuts" aria-label="Scoreboard shortcuts">
+            <a href="/standings">
+              <span class="directory-shortcut-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h2m3 0h9M3 10h2m3 0h9m-14 5h2m3 0h9"/></svg>
+              </span>
+              <span>Standings</span>
+            </a>
+            <a href="/rankings">
+              <span class="directory-shortcut-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16h12M5 16v-5h3v5m0 0V6h4v10m0 0v-7h3v7"/><path d="M10 2.5v1"/></svg>
+              </span>
+              <span>Rankings</span>
+            </a>
+          </nav>
         </div>
       </form>
       <div id="accountBar" class="account-bar" hidden>

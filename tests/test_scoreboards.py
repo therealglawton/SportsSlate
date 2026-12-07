@@ -885,15 +885,21 @@ class LiveSlateTests(unittest.TestCase):
             "overtime", "close", "early-clock", "two-minutes", "blowout",
         ])
 
-    def test_cards_provide_full_names_with_a_short_name_fallback(self):
+    def test_cards_provide_full_names_and_logos_when_available(self):
         event = game("live", "in")
-        event["competitions"][0]["competitors"][0]["team"]["displayName"] = "Buffalo Bills"
+        teams = [competitor["team"] for competitor in event["competitions"][0]["competitors"]]
+        teams[0].update(displayName="Buffalo Bills", logo="https://a.espncdn.com/i/teamlogos/nfl/500/buf.png")
+        teams[1]["logos"] = [{"href": "https://a.espncdn.com/i/teamlogos/nfl/500/det.png"}]
         result = Snapshot({"events": [event]}, 123)
         with patch.object(slate, "_scoreboard", return_value=result):
             card, = slate.get_live_slate(["nfl"], self.selected_date, now=self.now)["live"]
+            favorite_card, = slate.get_favorites_slate([("nfl", "2")], now=self.now)["live"]
         self.assertEqual(card["title"], "Bills @ Lions")
         self.assertEqual(card["away_full_name"], "Buffalo Bills")
         self.assertEqual(card["home_full_name"], "Lions")
+        for payload in (card, favorite_card):
+            self.assertEqual(payload["away_logo"], teams[0]["logo"])
+            self.assertEqual(payload["home_logo"], teams[1]["logos"][0]["href"])
 
     def test_no_live_games_uses_next_start_times_and_survives_partial_outage(self):
         def scoreboard(sport, date_key):

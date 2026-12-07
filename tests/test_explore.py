@@ -4,7 +4,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app import app
-from services import directory_search, explore, game_details
+from services import directory_search, explore, game_details, rankings
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -15,6 +15,47 @@ HARDIN_SIMMONS = {"id": "2187", "displayName": "Hardin-Simmons Cowboys"}
 class ExploreTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
+
+    def test_rankings_page_shows_the_selected_college_poll_and_team_links(self):
+        team = {"id": "61", "location": "Georgia", "name": "Bulldogs",
+                "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/61.png"}
+        data = {"rankings": [
+            {"type": "ap", "ranks": [{"current": 2, "team": team}]},
+            {"type": "cfp", "date": "2026-12-06T08:00Z", "ranks": [
+                {"current": 1, "previous": 3, "recordSummary": "12-1", "team": team},
+            ]},
+        ]}
+        with patch.object(rankings, "_feed", return_value=data):
+            response = self.client.get("/rankings?sport=cfb")
+            explicit_ap = self.client.get("/rankings?sport=cfb&poll=ap")
+        with patch.object(rankings, "_feed", return_value={"rankings": data["rankings"][:1]}):
+            fallback = self.client.get("/rankings?sport=cfb")
+        self.assertIn('<h2 id="rankingEdition">CFP Rankings</h2>', response.text)
+        self.assertIn('<option value="cfp" selected>', response.text)
+        self.assertIn('<h2 id="rankingEdition">AP Top 25</h2>', explicit_ap.text)
+        self.assertIn('<option value="ap" selected>', fallback.text)
+        self.assertIn('<h2 id="rankingEdition">AP Top 25</h2>', fallback.text)
+        self.assertIn("Dec 6, 2026", response.text)
+        self.assertIn("Georgia Bulldogs", response.text)
+        self.assertIn("12-1", response.text)
+        self.assertIn('data-detail-parent="rankings" href="/teams/cfb/61"', response.text)
+        self.assertIn('href="/standings?sport=cfb">Standings', response.text)
+
+    def test_espn_power_rankings_require_a_complete_order_and_ignore_editorial_links(self):
+        teams = [
+            {"team_id": "24", "label": "San Diego Padres", "aliases": ["Padres"]},
+            {"team_id": "19", "label": "Los Angeles Dodgers", "aliases": ["Dodgers"]},
+        ]
+        article = (
+            "<h2>Editor's Picks</h2>"
+            "<h2><strong>1.</strong> <a href='/mlb/team/padres'>San Diego Padres</a></h2>"
+            "<h3>2. <a href='/mlb/team/dodgers'>Los Angeles Dodgers</a> (10-2)</h3>"
+        )
+        rows = rankings._article_rows(article, teams, expected=2)
+        self.assertEqual([(row["rank"], row["team"]["id"], row["record"]) for row in rows],
+                         [(1, "24", ""), (2, "19", "10-2")])
+        with self.assertRaises(ValueError):
+            rankings._article_rows(article, teams, expected=3)
 
     def test_college_hockey_player_uses_espn_core_and_college_hockey_has_no_standings(self):
         athlete = {

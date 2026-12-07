@@ -90,6 +90,7 @@ def get_team_directory_snapshot(sport: str) -> Snapshot:
             teams[team_id] = {
                 "sport": sport, "team_id": team_id, "label": label[:120],
                 "aliases": [team.get(key) for key in ("shortDisplayName", "location", "name", "abbreviation")],
+                "logo": team.get("logo") or next((logo.get("href") for logo in team.get("logos") or [] if logo.get("href")), ""),
             }
         if not teams:
             raise ValueError("ESPN returned an empty team directory")
