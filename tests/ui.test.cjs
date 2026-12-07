@@ -235,6 +235,37 @@ test("reopening college football restores FBS while other views remain unfiltere
   assert.deepEqual(JSON.parse(result), ["true", null, null, "true"]);
 });
 
+test("Live Now requests only the saved sports after the account check and preferences load", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      state.visibleSports = ["nba", "nhl"];
+      waitingForLivePreferences = true;
+      todayIsoLocal = () => "2025-11-15";
+      clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderSportTabs = renderLiveSlate = () => {};
+      const requests = [];
+      fetchScoreData = async (url) => { requests.push(url); return { live: [] }; };
+
+      await loadGames();
+      const beforeAccount = requests.length;
+      let finishPreferences;
+      globalThis.fetch = () => new Promise(resolve => { finishPreferences = resolve; });
+      const signedIn = setScoreboardPreferencesAccount({ id: "demo-account" });
+      await loadGames();
+      const beforePreferences = requests.length;
+      finishPreferences({ ok: true, json: async () => ({ preferences: { visible_sports: ["nhl"] } }) });
+      await signedIn;
+
+      return JSON.stringify({ beforeAccount, beforePreferences, requests });
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {
+    beforeAccount: 0,
+    beforePreferences: 0,
+    requests: ["/api/live?date=2025-11-15&sport=nhl"],
+  });
+});
+
 test("signed-in preferences import guest choices, retry edits, and restore guest settings on logout", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`

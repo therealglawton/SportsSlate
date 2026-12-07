@@ -113,6 +113,19 @@ function getPersistedVisibleSports(fallback = ALL_SPORTS) {
 }
 
 let preferenceSync = null;
+let waitingForLivePreferences = false;
+
+function finishLivePreferencesCheck() {
+  if (!waitingForLivePreferences) return;
+  waitingForLivePreferences = false;
+  if (state.sport === "live") loadGames();
+}
+
+function showLivePreferencesError() {
+  if (!waitingForLivePreferences) return;
+  setPreferenceSyncError(true);
+  if (state.sport === "live") setScoreStatus("");
+}
 
 function guestScoreboardPreferences() {
   const preferences = {};
@@ -172,12 +185,22 @@ function applyScoreboardPreferences(preferences) {
 }
 
 function setScoreboardPreferencesAccount(user) {
+  if (!user && !preferenceSync) {
+    setPreferenceSyncError(false);
+    finishLivePreferencesCheck();
+    return;
+  }
   if (preferenceSync?.id === user?.id) return;
   const previous = preferenceSync;
   preferenceSync = user ? { id: user.id, loaded: false, running: false, pending: {} } : null;
   setPreferenceSyncError(false);
+  if (preferenceSync) {
+    waitingForLivePreferences = true;
+    if (state.sport === "live") loadGames();
+  }
   if (previous) applyScoreboardPreferences(guestScoreboardPreferences());
   if (preferenceSync) return syncScoreboardPreferences();
+  finishLivePreferencesCheck();
 }
 
 function setPreferenceSyncError(visible) {
@@ -189,6 +212,7 @@ async function requestScoreboardPreferences(sync, changes, initialize = false) {
   const url = "/api/account/preferences" + (initialize ? "?initialize=true" : "");
   const response = await fetch(url, {
     cache: "no-store",
+    signal: globalThis.AbortSignal?.timeout?.(12000),
     headers: {
       "X-SportsSlate-Account": sync.id,
       ...(changes && { "Content-Type": "application/json" }),
@@ -222,6 +246,7 @@ async function syncScoreboardPreferences(refresh = false) {
       }
       sync.loaded = true;
       applyScoreboardPreferences({ ...saved, ...sync.pending });
+      finishLivePreferencesCheck();
     }
     while (sync === preferenceSync && Object.keys(sync.pending).length) {
       changes = sync.pending;
@@ -234,7 +259,10 @@ async function syncScoreboardPreferences(refresh = false) {
     setPreferenceSyncError(false);
   } catch {
     if (changes) sync.pending = { ...changes, ...sync.pending };
-    if (sync === preferenceSync) setPreferenceSyncError(true);
+    if (sync === preferenceSync) {
+      if (waitingForLivePreferences) showLivePreferencesError();
+      else setPreferenceSyncError(true);
+    }
   } finally {
     sync.running = false;
   }
@@ -2301,9 +2329,10 @@ function renderLiveSlate(data) {
   if (!board) return;
   const focusKey = focusedGameDetailsKey(board);
   board.replaceChildren();
-  const live = data.live || [];
-  const upcoming = data.upcoming || [];
   const isFavorites = state.sport === "favorites";
+  const visible = (game) => isFavorites || state.visibleSports.includes(game.sport);
+  const live = (data.live || []).filter(visible);
+  const upcoming = (data.upcoming || []).filter(visible);
   const groups = isFavorites ? [
     ["Live", live], ["Upcoming", upcoming], ["Results", data.results || []],
   ] : [];
@@ -2433,6 +2462,19 @@ function slateStatus(data) {
 
 async function loadGames(yyyymmdd = null, silent = false) {
   const sport = state.sport;
+  if (sport === "live" && waitingForLivePreferences) {
+    if (state.viewKey) {
+      state.latestRequest++;
+      state.loading = state.hasData = false;
+      state.viewKey = "";
+      setPollingMode("off");
+      clearError();
+      clearTableForFullLoad();
+    }
+    if ($("liveSlateHeading")) $("liveSlateHeading").hidden = true;
+    setScoreStatus($("preferencesStatus")?.hidden === false ? "" : "Loading your sports…");
+    return;
+  }
   const today = todayIsoLocal();
   const picker = $("datePicker");
   const isFavorites = sport === "favorites";
@@ -2629,6 +2671,8 @@ function boot() {
   // Start version check in background (non-blocking)
   checkAndHandleVersionUpdate();
   
+  const accountBar = $("accountBar");
+  waitingForLivePreferences = Boolean(accountBar && !accountBar.hidden);
   const guestPreferences = guestScoreboardPreferences();
   state.visibleSports = guestPreferences.visible_sports ?? ALL_SPORTS;
   state.liveMajorOnly = guestPreferences.live_major_only ?? false;
@@ -2641,7 +2685,13 @@ function boot() {
     if (!document.hidden) syncScoreboardPreferences(true);
   });
   window.addEventListener("online", () => syncScoreboardPreferences(true));
-  $("retryPreferences")?.addEventListener("click", () => syncScoreboardPreferences(true));
+  $("retryPreferences")?.addEventListener("click", () => {
+    if (waitingForLivePreferences && !preferenceSync) {
+      document.dispatchEvent(new Event("sportsslate:refresh-account"));
+    } else {
+      syncScoreboardPreferences(true);
+    }
+  });
   wireSorting();
   wireFilters();
   wireNflWeekNavigation();

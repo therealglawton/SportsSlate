@@ -78,7 +78,9 @@
   async function loadSession(message = "") {
     status.textContent = message || "Checking account…";
     try {
-      const response = await fetch("/api/account/session", { cache: "no-store" });
+      const response = await fetch("/api/account/session", {
+        cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(12000),
+      });
       if (!response.ok) throw new Error("Could not load account");
       renderSession(await response.json());
       status.textContent = message;
@@ -87,6 +89,7 @@
       signIn.textContent = "Retry account";
       signIn.hidden = false;
       status.textContent = "Account status is temporarily unavailable.";
+      if (typeof showLivePreferencesError === "function") showLivePreferencesError();
     }
   }
 
