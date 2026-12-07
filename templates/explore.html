@@ -62,10 +62,10 @@
     <main id="main"{% if view == "team" %} data-detail-team="{{ title }}"{% endif %}>
       {% if view in ("team", "player") or game_back or leaderboard_back %}
         {% set roster_back = view == "player" and from_roster and team_id %}
-        <a id="detailBack" class="back-link detail-back"{% if game_back or leaderboard_back %}
+        <a id="detailBack" class="back-link detail-back"{% if team_game_back %} data-detail-game-return{% endif %}{% if game_back or leaderboard_back %}
            href="{{ game_back or leaderboard_back }}"{% elif roster_back %}
            href="/teams/{{ sport }}/{{ team_id }}?tab=roster"{% else %} hidden{% endif %}>
-          <span aria-hidden="true">‹</span><span id="detailBackLabel">{% if game_back %}Back to game stats{% elif leaderboard_back %}Back to leaderboard{% elif roster_back %}Back to Roster{% endif %}</span>
+          <span aria-hidden="true">‹</span><span id="detailBackLabel">{% if team_game_back %}Back to game{% elif game_back %}Back to game stats{% elif leaderboard_back %}Back to leaderboard{% elif roster_back %}Back to Roster{% endif %}</span>
         </a>
       {% endif %}
       {% if view == "explore" %}
@@ -128,8 +128,8 @@
         <p id="teamFavoriteStatus" class="subtle favorite-feedback" role="status" hidden></p>
         {% endif %}
         <nav class="tabs" aria-label="Team sections">
-          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}"{% if tab == "schedule" %} aria-current="page"{% endif %}>Schedule</a>
-          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster"{% if tab == "roster" %} aria-current="page"{% endif %}>Roster</a>
+          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}{% if team_context %}?{{ team_context }}{% endif %}"{% if tab == "schedule" %} aria-current="page"{% endif %}>Schedule</a>
+          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster{% if team_context %}&amp;{{ team_context }}{% endif %}"{% if tab == "roster" %} aria-current="page"{% endif %}>Roster</a>
         </nav>
         {% if tab == "schedule" %}
           {% if data.upcoming %}<section><h2>Upcoming</h2>{{ schedule(data.upcoming) }}</section>{% endif %}

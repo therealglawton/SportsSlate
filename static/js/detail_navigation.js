@@ -18,6 +18,11 @@
   }
 
   let back = saved().back;
+  if (!back && backLink?.hasAttribute("data-detail-game-return")) {
+    const sameEntry = document.referrer === backLink.href && history.length > 1;
+    back = { url: backLink.getAttribute("href"), label: "Back to game", steps: sameEntry ? 1 : null };
+    save({ back });
+  }
   if (!back && backLink && location.pathname.startsWith("/teams/")) {
     const referrer = new URL(document.referrer || "/", location.origin);
     if (referrer.origin === location.origin && referrer.pathname === "/standings") {

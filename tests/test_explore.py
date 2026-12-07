@@ -342,6 +342,17 @@ class ExploreTests(unittest.TestCase):
         self.assertIn('href="/teams/cfb/272?tab=roster"', detail.text)
         self.assertIn("tab=games&amp;team=272&amp;from_roster=1", detail.text)
 
+    def test_team_tabs_keep_the_link_back_to_the_selected_game(self):
+        context = "date=2026-12-05&game=401937274&team=272"
+        roster = {"team": PLATTEVILLE, "athletes": []}
+        with patch.object(explore, "_feed", return_value=roster):
+            response = self.client.get(f"/teams/cfb/272?tab=roster&{context}")
+        escaped = context.replace("&", "&amp;")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Back to game", response.text)
+        self.assertIn(f'href="/ui?sport=cfb&amp;{escaped}"', response.text)
+        self.assertIn(f'href="/teams/cfb/272?{escaped}"', response.text)
+
     def test_player_tabs_keep_the_link_back_to_the_same_game_stats(self):
         player = {"id": "123", "displayName": "Test Player", "team": PLATTEVILLE}
         context = "team=272&game=401937274&date=2026-12-05&stats=away"

@@ -247,21 +247,28 @@
 
     <dialog id="gameDetails" class="game-details" aria-labelledby="gameDetailsTitle">
       <header class="game-details-header">
-        <div>
+        <div class="game-details-header-bar">
           <div class="game-details-meta">
             <span id="gameDetailsLeague"></span>
             <span id="gameDetailsState"></span>
             <span id="gameDetailsClock"></span>
           </div>
-          <h2 id="gameDetailsTitle"></h2>
+          <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
         </div>
-        <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
-      </header>
-      <div id="gameDetailsFavorites" class="game-details-favorites" role="group" aria-label="Favorite teams" hidden>
-        <button id="favoriteAwayTeam" class="favorite-button" type="button" hidden></button>
-        <button id="favoriteHomeTeam" class="favorite-button" type="button" hidden></button>
+        <h2 id="gameDetailsTitle"></h2>
+        <div id="gameDetailsMatchup" class="game-details-matchup" hidden>
+          <div class="game-details-team">
+            <div id="gameDetailsAwayTeam" class="game-details-team-name"></div>
+            <button id="favoriteAwayTeam" class="favorite-button game-details-team-favorite" type="button" hidden></button>
+          </div>
+          <span class="game-details-matchup-at" aria-hidden="true">at</span>
+          <div class="game-details-team">
+            <div id="gameDetailsHomeTeam" class="game-details-team-name"></div>
+            <button id="favoriteHomeTeam" class="favorite-button game-details-team-favorite" type="button" hidden></button>
+          </div>
+        </div>
         <p id="gameDetailsFavoriteStatus" class="favorite-status muted" role="status"></p>
-      </div>
+      </header>
       <div id="gameDetailsScore" class="game-details-score" role="group" aria-label="Score">
         <div id="gameDetailsPeriods" class="game-details-periods"></div>
       </div>

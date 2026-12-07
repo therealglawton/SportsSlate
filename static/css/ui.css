@@ -767,14 +767,106 @@ html.future td.thrill {
 }
 
 .game-details-header {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
   grid-row: 1;
+  gap: 8px;
   border-bottom: 1px solid var(--border);
 }
 
+.game-details-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .game-details-header h2 {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: 21px;
   line-height: 1.16;
+}
+
+.game-details-accessible-title {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.game-details-matchup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+}
+
+.game-details-team {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 4px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.game-details-team-name { flex: 1 1 auto; min-width: 0; }
+
+.game-details-team-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 54px;
+  padding: 6px 9px;
+  border-radius: 11px;
+  color: var(--text);
+  font-size: clamp(14px, 2.5vw, 19px);
+  font-weight: 800;
+  line-height: 1.16;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+a.game-details-team-identity:hover,
+a.game-details-team-identity:focus-visible {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.game-details-team-logo {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+
+.game-details-matchup-at {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.game-details-team .game-details-team-favorite {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+}
+
+@media (max-width: 560px) {
+  .game-details-team { position: relative; align-items: stretch; padding: 0; }
+  .game-details-team-identity { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .game-details-team-logo { width: 30px; height: 30px; }
+  .game-details-team:has(.game-details-team-favorite:not([hidden])) .game-details-team-identity { padding-top: 8px; }
+  .game-details-team .game-details-team-favorite { position: absolute; inset: 2px 2px auto auto; }
 }
 
 .game-details-header button {
@@ -1316,8 +1408,7 @@ html.future td.thrill {
   font-weight: 400;
 }
 
-.favorite-group,
-.game-details-favorites:not([hidden]) {
+.favorite-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1332,11 +1423,6 @@ html.future td.thrill {
   flex-basis: 100%;
   margin: 0;
   font-size: 13px;
-}
-
-.game-details-favorites {
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border);
 }
 
 .favorite-button {

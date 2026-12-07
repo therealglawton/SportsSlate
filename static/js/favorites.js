@@ -193,11 +193,9 @@ function renderFavoriteManager({ teamsOnly = false } = {}) {
 }
 
 function renderGameFavoriteButtons(selection) {
-  const row = $("gameDetailsFavorites");
-  if (!row) return;
+  if (!$("gameDetailsMatchup")) return;
   const { game, sport } = selection;
   const signedIn = Boolean(favoriteState.account);
-  let count = 0;
   for (const side of ["Away", "Home"]) {
     const button = $("favorite" + side + "Team");
     const prefix = side.toLowerCase();
@@ -207,10 +205,8 @@ function renderGameFavoriteButtons(selection) {
     if (button.hidden) continue;
     updateFavoriteButton(button, {
       sport, team_id: teamId, label: (game[prefix + "_full_name"] || short).slice(0, 120),
-    }, short);
-    count++;
+    }, "");
   }
-  row.hidden = count === 0;
 }
 
 async function saveAccountFavorite(item) {

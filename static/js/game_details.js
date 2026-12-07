@@ -18,23 +18,55 @@ function gameEntityLink(text, section, sport, id, params = null) {
   return link;
 }
 
-function renderGameDetailsTitle(game, sport) {
+function gameReturnParams(selection) {
+  const params = new URLSearchParams({
+    sport: selection.sport, date: selection.date, game: selection.eventId,
+  });
+  if (selection.teamId) params.set("team", selection.teamId);
+  if (selection.playerStatsSide) params.set("stats", selection.playerStatsSide);
+  return params;
+}
+
+function renderGameDetailsTitle(selection) {
+  const { game, sport } = selection;
   const title = $("gameDetailsTitle");
-  const away = rankedTeamName(game, "away", game.away_full_name || game.away);
-  const home = rankedTeamName(game, "home", game.home_full_name || game.home);
+  const matchup = $("gameDetailsMatchup");
   const text = gameDetailsTitle(game);
-  const key = JSON.stringify([sport, text, game.away_team_id, game.home_team_id]);
+  const params = gameReturnParams(selection);
+  const key = JSON.stringify([params.toString(), text, game.away_team_id, game.home_team_id, game.away_logo, game.home_logo]);
   if (title.dataset.teamLinks === key) return;
   title.dataset.teamLinks = key;
-  if (!away || !home) {
-    title.textContent = text;
-    return;
+  title.textContent = text;
+  matchup.hidden = !(game.away || game.away_full_name) || !(game.home || game.home_full_name);
+  title.classList.toggle("game-details-accessible-title", !matchup.hidden);
+  if (matchup.hidden) return;
+
+  params.delete("sport");
+  for (const side of ["away", "home"]) {
+    const name = gameTeamName(game, side);
+    const id = game[side + "_team_id"];
+    const identity = document.createElement(/^[0-9]{1,20}$/.test(id ?? "") ? "a" : "span");
+    identity.className = "game-details-team-identity";
+    if (identity.tagName === "A") {
+      identity.href = `/teams/${sport}/${id}?${params}`;
+      identity.dataset.gameTeamLink = "";
+    }
+
+    const logoUrl = game[side + "_logo"];
+    if (logoUrl) {
+      const logo = document.createElement("img");
+      logo.src = logoUrl;
+      logo.alt = "";
+      logo.width = 36;
+      logo.height = 36;
+      logo.className = "game-details-team-logo";
+      identity.appendChild(logo);
+    }
+    const label = document.createElement("span");
+    label.textContent = name;
+    identity.appendChild(label);
+    $(side === "away" ? "gameDetailsAwayTeam" : "gameDetailsHomeTeam").replaceChildren(identity);
   }
-  title.replaceChildren(
-    gameEntityLink(away, "teams", sport, game.away_team_id),
-    " at ",
-    gameEntityLink(home, "teams", sport, game.home_team_id),
-  );
 }
 
 function isGamePregame(game) {
@@ -65,6 +97,9 @@ function wireGameDetails() {
     const selection = activeGameDetails;
     if (!selection) return;
     activeGameDetails = null;
+    if (new URLSearchParams(location.search).has("game")) {
+      history.replaceState(history.state, "", history.state?.sportsSlateGameOrigin || "/ui");
+    }
     syncPollingTimer();
     restoreGameDetailsFocus(selection.key);
   }
@@ -90,9 +125,17 @@ function wireGameDetails() {
     if (!dialog.open) finish();
   });
   dialog.addEventListener("click", (event) => {
-    const control = event.target.closest("[data-game-section], [data-game-stats-view]");
     const selection = activeGameDetails;
-    if (!control || !selection) return;
+    if (!selection) return;
+    if (event.target.closest("[data-game-team-link]") && !event.defaultPrevented && event.button === 0 &&
+        !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      const original = history.state?.sportsSlateGameOrigin || (new URLSearchParams(location.search).has("game")
+        ? "/ui" : location.pathname + location.search + location.hash);
+      history.replaceState({ ...history.state, sportsSlateGameOrigin: original }, "", "/ui?" + gameReturnParams(selection));
+      return;
+    }
+    const control = event.target.closest("[data-game-section], [data-game-stats-view]");
+    if (!control) return;
     if (control.dataset.gameSection) selection.section = control.dataset.gameSection;
     else selection.statsView = control.dataset.gameStatsView;
     $("gameDetailsBody").scrollTop = 0;
@@ -129,7 +172,7 @@ function bindGameDetails(button, sport, date, game) {
 function openGameDetails({ sport, date, eventId, game, trigger, teamId = "", playerStatsSide = "" }) {
   const dialog = $("gameDetails");
   activeGameDetails = {
-    key: sport + ":" + eventId, sport, date, eventId, teamId, game, plays: null, boxScore: null,
+    key: sport + ":" + eventId, sport, date, eventId, teamId, playerStatsSide, game, plays: null, boxScore: null,
     matchupPredictor: null, winProbability: null,
     fromSchedule: Boolean(teamId && !playerStatsSide),
     section: playerStatsSide ? "stats" : "plays", statsView: playerStatsSide || "team",
@@ -154,7 +197,7 @@ function openScheduleGame(params) {
       || !/^\d{4}-\d{2}-\d{2}$/.test(date)
       || !/^[0-9]{1,20}$/.test(eventId)
       || (teamId && !/^[0-9]{1,20}$/.test(teamId))
-      || (playerStatsSide ? !["away", "home"].includes(playerStatsSide) : !teamId)) return;
+      || (playerStatsSide && !["away", "home"].includes(playerStatsSide))) return;
   return openGameDetails({ sport, date, eventId, teamId, playerStatsSide, game: { title: "Game details" } });
 }
 
@@ -659,7 +702,7 @@ function renderGameDetails(selection, status) {
   const live = game.status_state === "in";
   const final = /^STATUS_FINAL(?:$|_)/.test(game.status_name || "") || (game.status_state === "post" && !game.status_name);
   const scheduled = isGamePregame(game);
-  renderGameDetailsTitle(game, sport);
+  renderGameDetailsTitle(selection);
   if (typeof renderGameFavoriteButtons === "function") renderGameFavoriteButtons(selection);
   $("gameDetailsLeague").textContent = SPORT_LABELS[sport];
   const badge = $("gameDetailsState");

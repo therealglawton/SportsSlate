@@ -525,3 +525,16 @@ test("closing a game ignores its pending details response", async () => {
   `, context);
   assert.equal(count, 0);
 });
+
+test("a team return opens the same game directly from a scoreboard link", () => {
+  const context = loadUi();
+  const result = vm.runInContext(`
+    document.getElementById = () => ({ open: true });
+    renderGameDetails = () => {};
+    syncPollingTimer = () => {};
+    refreshGameDetails = () => {};
+    openScheduleGame(new URLSearchParams("sport=cbb&date=2026-12-12&game=401909792"));
+    JSON.stringify([activeGameDetails.eventId, activeGameDetails.fromSchedule, gameReturnParams(activeGameDetails).toString()]);
+  `, context);
+  assert.deepEqual(JSON.parse(result), ["401909792", false, "sport=cbb&date=2026-12-12&game=401909792"]);
+});

@@ -123,16 +123,31 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
     def team(
         request: Request, sport: ExploreSport, team_id: str = PathParam(pattern=ID_PATTERN),
         tab: Literal["schedule", "roster"] = "schedule",
+        game: str = "",
+        date: str = "",
+        team: str = "",
+        stats: str = "",
     ):
+        game_back = ""
+        team_context = ""
+        if sport != "pga" and re.fullmatch(ID_PATTERN, game) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            context = {"date": date, "game": game}
+            if re.fullmatch(ID_PATTERN, team):
+                context["team"] = team
+            if stats in {"away", "home"}:
+                context["stats"] = stats
+            team_context = urlencode(context)
+            game_back = "/ui?" + urlencode({"sport": sport, **context})
         try:
             data = get_team(sport, team_id, tab)
         except FeedUnavailable:
-            return page(request, "error", status=502, title="Team unavailable",
+            return page(request, "error", status=502, title="Team unavailable", game_back=game_back, team_game_back=bool(game_back),
                         error="This team’s information is temporarily unavailable.")
         if not data:
-            return page(request, "error", status=404, title="Team unavailable",
+            return page(request, "error", status=404, title="Team unavailable", game_back=game_back, team_game_back=bool(game_back),
                         error="No information is available for this team.")
-        return page(request, "team", title=data["team"]["name"], sport=sport, data=data, tab=tab)
+        return page(request, "team", title=data["team"]["name"], sport=sport, data=data, tab=tab,
+                    game_back=game_back, team_game_back=bool(game_back), team_context=team_context)
 
     @router.get("/players/{sport}/{player_id}", include_in_schema=False)
     def player(
