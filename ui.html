@@ -156,7 +156,7 @@
           Clear
         </button>
 
-        <div class="date-navigation" role="group" aria-label="Date navigation">
+        <div id="dailyNavigation" class="date-navigation" role="group" aria-label="Date navigation">
           <button id="prevDayBtn" class="secondary" type="button" aria-label="Previous day"
                   style="height:32px; padding:6px 10px; border-radius:10px;">
             ◀
@@ -178,6 +178,29 @@
 
       </div>
     </div>
+
+    <section id="nflWeekNavigation" class="nfl-week-navigation" aria-labelledby="nflScoreboardTitle" hidden>
+      <h2 id="nflScoreboardTitle">NFL Scoreboard</h2>
+      <div class="nfl-week-toolbar">
+        <button id="prevNflWeek" class="nfl-week-arrow" type="button" aria-label="Previous week" disabled>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m12 4-6 6 6 6"/></svg>
+        </button>
+        <div id="nflWeekStrip" class="nfl-week-strip" role="group" aria-label="NFL weeks"></div>
+        <button id="nextNflWeek" class="nfl-week-arrow" type="button" aria-label="Next week" disabled>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 4 6 6-6 6"/></svg>
+        </button>
+        <details id="nflWeekCalendar" class="nfl-week-calendar">
+          <summary aria-label="Week calendar">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18m-13 4h2m4 0h2m-8 3h2m4 0h2"/></svg>
+          </summary>
+          <div class="nfl-week-calendar-panel">
+            <label for="nflWeekPicker">Jump to week</label>
+            <select id="nflWeekPicker" aria-label="NFL week" disabled><option>Loading weeks…</option></select>
+            <button id="currentNflWeek" class="secondary" type="button">This week</button>
+          </div>
+        </details>
+      </div>
+    </section>
 
     <!-- Status / errors -->
     <div id="countLine" class="muted" style="margin-top:10px;"></div>

@@ -5,6 +5,7 @@ from datetime import date as Date, datetime
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query
 from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from pathlib import Path
 import os
 import re
@@ -16,8 +17,9 @@ from services.espn import urls_by_event_id
 from services.build import build_games_for_date
 from services.game_details import GameSport, get_game_details
 from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
+from services.nfl_weeks import get_nfl_week
 from services.pga_espn import get_pga_leaderboard
-from services.slate import SPORTS, Sport, get_day_slate, get_live_slate
+from services.slate import SPORTS, Sport, get_day_slate, get_favorites_slate, get_live_slate
 from services.team_search import search_teams
 from services.torvik import get_team_comparison
 
@@ -198,6 +200,21 @@ def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(defau
 @app.get("/api/scoreboard")
 def day_slate(date: Date, sport: list[Sport] = Query(min_length=1, max_length=len(SPORTS))):
     return get_day_slate(sport, date)
+
+
+class FavoriteScoreboardSelection(BaseModel):
+    sport: Sport
+    team_id: str = Field(default="", pattern=r"^(?:[0-9]{1,20})?$")
+
+
+@app.post("/api/favorites/scoreboard")
+def favorites_scoreboard(favorites: list[FavoriteScoreboardSelection]):
+    return get_favorites_slate([(favorite.sport, favorite.team_id) for favorite in favorites])
+
+
+@app.get("/api/nfl/scoreboard")
+def nfl_scoreboard(date: Date | None = None):
+    return get_nfl_week(date)
 
 
 @app.get("/api/teams/search")

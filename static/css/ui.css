@@ -551,6 +551,126 @@ html.cfb #thrillGroup {
   gap: 10px;
 }
 
+.date-navigation[hidden],
+.today-btn[hidden],
+.nfl-week-navigation[hidden] {
+  display: none;
+}
+
+.nfl-week-navigation {
+  margin-top: 14px;
+  padding: 12px 12px 8px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--bg);
+}
+
+.nfl-week-navigation h2 {
+  margin: 0 0 8px 8px;
+  font-size: clamp(20px, 3vw, 27px);
+  color: var(--text);
+}
+
+.nfl-week-toolbar {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px 49px;
+  align-items: center;
+}
+
+.nfl-week-strip {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max(93px, calc(100% / 7));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nfl-week-arrow,
+.nfl-week-calendar summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #1d4ed8;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.nfl-week-arrow:disabled { opacity: 0.35; cursor: default; }
+
+.nfl-week-button {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+  min-height: 52px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: normal;
+}
+
+.nfl-week-range { font-size: 11px; white-space: nowrap; }
+
+.nfl-week-button[aria-pressed="true"] {
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 800;
+}
+
+.nfl-week-button:focus-visible { outline-offset: -3px; }
+
+.nfl-week-calendar {
+  position: relative;
+  padding-left: 4px;
+  border-left: 1px solid var(--border);
+}
+
+.nfl-week-calendar summary::-webkit-details-marker { display: none; }
+
+.nfl-week-calendar-panel {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  gap: 8px;
+  width: 190px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+
+.nfl-week-calendar-panel select,
+.nfl-week-calendar-panel button { min-height: 44px; }
+
+@media (max-width: 640px) {
+  .nfl-week-navigation { padding-inline: 4px; }
+  .nfl-week-strip { grid-auto-columns: max(64px, calc(100% / 3)); }
+}
+
+.nfl-week-day,
+.favorites-slate-heading {
+  grid-column: 1 / -1;
+  margin: 8px 0 0;
+  font-size: 16px;
+  color: var(--text);
+}
+
 /* Mobile CBB: keep selects, hide label text + clear button */
 @media (max-width: 768px) {
   #controlsInline {

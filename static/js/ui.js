@@ -42,6 +42,8 @@ const state = {
   mlbGames: [],         // MLB games
   predictionsAvailable: false,
   pgaDate: "",
+  nflWeekDate: "",
+  nflWeekCurrent: false,
   viewKey: "",
   latestRequest: 0,
   loading: false,
@@ -277,6 +279,13 @@ function setSport(sport, date = "", { allowHidden = false } = {}) {
   if (sport === "favorites" && !favoriteState.account) sport = "live";
   if (sport !== "live" && sport !== "favorites" && !allowHidden && !state.visibleSports.includes(sport)) sport = state.visibleSports[0];
   state.sport = sport;
+  if (sport === "nfl" && date) state.nflWeekDate = date;
+  const nflWeekNavigation = $("nflWeekNavigation");
+  if (nflWeekNavigation) nflWeekNavigation.hidden = sport !== "nfl";
+  const dailyNavigation = $("dailyNavigation");
+  if (dailyNavigation) dailyNavigation.hidden = sport === "nfl";
+  const todayButton = $("todayBtn");
+  if (todayButton) todayButton.hidden = sport === "nfl";
   state.pgaDate = sport === "pga" ? date : "";
   if (sport !== "favorites") persistSport(sport);
   document.documentElement.classList.toggle("live-now", sport === "live");
@@ -306,7 +315,7 @@ function setSport(sport, date = "", { allowHidden = false } = {}) {
     pgaSection.style.display = isPga ? (isMobile ? "flex" : "block") : "none";
   }
   if (cardBoard && isPga) cardBoard.style.display = "none";
-  if (controlsInline) controlsInline.style.display = isPga || sport === "live" ? "none" : "flex";
+  if (controlsInline) controlsInline.style.display = isPga || sport === "live" || sport === "nfl" || sport === "favorites" ? "none" : "flex";
 
   // Clear non-PGA status lines when switching to PGA
   if (isPga) {
@@ -1164,14 +1173,26 @@ function renderCards(games) {
     return;
   }
 
+  const nflDayFormat = state.sport === "nfl"
+    ? new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" })
+    : null;
+  let previousDay = null;
   for (const g of games) {
+    if (nflDayFormat && g.game_date !== previousDay) {
+      const heading = document.createElement("h2");
+      heading.className = "nfl-week-day";
+      heading.textContent = g.game_date ? nflDayFormat.format(new Date(g.game_date + "T12:00:00")) : "Date TBD";
+      board.appendChild(heading);
+      previousDay = g.game_date;
+    }
     const card = document.createElement("article");
     card.className = "game-card";
-    addGameDetailsTrigger(card, state.sport, date, g);
+    addGameDetailsTrigger(card, state.sport, g.game_date || date, g);
 
     // Default game state classes (used by your existing CSS)
     let stateCls = "upcoming";
     let statusText = formatLocalTime(g.start_utc);
+    if (nflDayFormat && (!g.start_utc || /^(?:TBA|TBD)$/i.test(g.status_detail || ""))) statusText = "Time TBD";
 
     if (g.status === "final") {
       stateCls = "final";
@@ -1999,11 +2020,29 @@ function updateCountLine(shown, total) {
   el.textContent = `Showing ${shown} of ${total} games`;
 }
 
+function nflWeekStatusOrder(game) {
+  if (isLiveGame(game)) return 0;
+  if (String(game.status_state || "").toLowerCase() === "post" || game.status === "final") return 2;
+  return 1;
+}
+
+function sortNflWeekGames(games, currentWeek) {
+  return [...games].sort((a, b) =>
+    (currentWeek ? nflWeekStatusOrder(a) - nflWeekStatusOrder(b) : 0) ||
+    (a.game_date || "9999").localeCompare(b.game_date || "9999") ||
+    (a.start_utc || "9999").localeCompare(b.start_utc || "9999")
+  );
+}
+
 function applySortAndRender() {
   setHeaderLabels();
   const filtered = applyFilters(state.games);
   updateCountLine(filtered.length, state.games.length);
-  renderCards(sortGames(filtered));
+  if (state.sport === "nfl") {
+    renderCards(sortNflWeekGames(filtered, state.nflWeekCurrent));
+  } else {
+    renderCards(sortGames(filtered));
+  }
 }
 
 // =====================================================
@@ -2109,14 +2148,110 @@ function wireFilters() {
   });
 }
 
+function syncNflWeekControls(picker) {
+  $("prevNflWeek").disabled = picker.selectedIndex <= 0;
+  $("nextNflWeek").disabled = picker.selectedIndex < 0 || picker.selectedIndex >= picker.options.length - 1;
+  const strip = $("nflWeekStrip");
+  for (const button of strip.children) {
+    button.setAttribute("aria-pressed", String(button.dataset.week === picker.value));
+  }
+  centerNflWeek(strip);
+}
+
+function centerNflWeek(strip) {
+  const selected = strip.querySelector('[aria-pressed="true"]');
+  if (selected) strip.scrollLeft = selected.offsetLeft - (strip.clientWidth - selected.offsetWidth) / 2;
+}
+
+function renderNflWeek(data) {
+  const picker = $("nflWeekPicker");
+  if (!picker) return;
+  const key = JSON.stringify([data.season, data.weeks]);
+  if (picker.dataset.calendar !== key) {
+    picker.dataset.calendar = key;
+    const groups = new Map();
+    const tabs = [];
+    const monthDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+    for (const week of data.weeks) {
+      if (!groups.has(week.phase)) {
+        const group = document.createElement("optgroup");
+        group.label = week.phase;
+        groups.set(week.phase, group);
+      }
+      const option = document.createElement("option");
+      option.value = week.start;
+      option.textContent = week.label;
+      groups.get(week.phase).appendChild(option);
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "nfl-week-button";
+      button.dataset.week = week.start;
+      const label = document.createElement("span");
+      label.textContent = week.label;
+      const dates = document.createElement("span");
+      dates.className = "nfl-week-range";
+      const start = monthDay.format(new Date(week.start + "T12:00:00"));
+      const end = week.start.slice(0, 7) === week.end.slice(0, 7)
+        ? String(Number(week.end.slice(-2))) : monthDay.format(new Date(week.end + "T12:00:00"));
+      dates.textContent = week.start === week.end ? start : start + "–" + end;
+      button.append(label, dates);
+      tabs.push(button);
+    }
+    picker.replaceChildren(...groups.values());
+    $("nflWeekStrip").replaceChildren(...tabs);
+  }
+  picker.disabled = !data.weeks.length;
+  if (picker.value !== data.week.start || !$("nflWeekStrip").querySelector('[aria-pressed="true"]')) {
+    picker.value = data.week.start;
+    syncNflWeekControls(picker);
+  }
+}
+
+function wireNflWeekNavigation() {
+  const picker = $("nflWeekPicker");
+  if (!picker) return;
+  const calendar = $("nflWeekCalendar");
+  function selectWeek(date) {
+    if (calendar.open) {
+      calendar.open = false;
+      calendar.querySelector("summary").focus({ preventScroll: true });
+    }
+    state.nflWeekDate = date;
+    if (date) {
+      picker.value = date;
+      syncNflWeekControls(picker);
+    }
+    loadGames();
+  }
+  const strip = $("nflWeekStrip");
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => centerNflWeek(strip)).observe(strip);
+  }
+  strip.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-week]");
+    if (button && button.dataset.week !== picker.value) selectWeek(button.dataset.week);
+  });
+  picker.addEventListener("change", () => selectWeek(picker.value));
+  $("prevNflWeek").addEventListener("click", () => {
+    const entry = picker.options[picker.selectedIndex - 1];
+    if (entry) selectWeek(entry.value);
+  });
+  $("nextNflWeek").addEventListener("click", () => {
+    const entry = picker.options[picker.selectedIndex + 1];
+    if (entry) selectWeek(entry.value);
+  });
+  $("currentNflWeek").addEventListener("click", () => selectWeek(""));
+}
+
 // =====================================================
 // Fetch helpers
 // =====================================================
-async function fetchScoreData(url, timeoutMs = 15000) {
+async function fetchScoreData(url, timeoutMs = 15000, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    const response = await fetch(url, { ...options, signal: controller.signal, cache: "no-store" });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) {
       throw new Error(typeof data?.detail === "string" ? data.detail : "Scores are temporarily unavailable.");
@@ -2169,8 +2304,11 @@ function renderLiveSlate(data) {
   const live = data.live || [];
   const upcoming = data.upcoming || [];
   const isFavorites = state.sport === "favorites";
-  const cards = isFavorites ? data.games.filter((game) => gameMatchesFavorites(game, favoriteState.items || new Map()))
-    : live.length ? live : upcoming;
+  const groups = isFavorites ? [
+    ["Live", live], ["Upcoming", upcoming], ["Results", data.results || []],
+  ] : [];
+  const groupHeadings = new Map(groups.filter(([, games]) => games.length).map(([label, games]) => [games[0], label]));
+  const cards = isFavorites ? groups.flatMap(([, games]) => games) : live.length ? live : upcoming;
 
   const heading = $("liveSlateHeading");
   if (heading) {
@@ -2185,7 +2323,7 @@ function renderLiveSlate(data) {
         : !favoriteState.items ? "Loading favorites…"
         : !favoriteState.items.size ? "Search for teams and leagues in Manage favorites."
         : data.unavailable_sports?.length ? "No favorites found in the scoreboards currently available."
-        : "None of your favorites play on this date.";
+        : "No recent results or games scheduled for your favorites in the next " + data.lookahead_days + " days.";
     } else {
       empty.textContent = data.unavailable_sports?.length ? "No games found in the scoreboards currently available."
         : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
@@ -2196,8 +2334,20 @@ function renderLiveSlate(data) {
   const kickoffFormat = new Intl.DateTimeFormat(undefined, {
     weekday: "short", hour: "numeric", minute: "2-digit",
   });
+  const favoriteKickoffFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  const resultDateFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "short", month: "short", day: "numeric",
+  });
   const footballSlate = new Map();
   for (const game of cards) {
+    if (groupHeadings.has(game)) {
+      const section = document.createElement("h2");
+      section.className = "favorites-slate-heading";
+      section.textContent = groupHeadings.get(game);
+      board.appendChild(section);
+    }
     const inProgress = game.state === "in";
     const finished = game.state === "post";
     const card = document.createElement("button");
@@ -2226,7 +2376,8 @@ function renderLiveSlate(data) {
     league.textContent = SPORT_LABELS[game.sport];
     const context = document.createElement("span");
     context.textContent = inProgress || finished ? ((isFootball ? footballClockText(detailsGame) : game.detail) || (finished ? "Final" : "Live"))
-      : game.start ? kickoffFormat.format(new Date(game.start)) : "Time TBD";
+      : game.start ? (isFavorites ? favoriteKickoffFormat : kickoffFormat).format(new Date(game.start)) : "Time TBD";
+    if (isFavorites && finished && game.date) context.textContent += " · " + resultDateFormat.format(new Date(game.date + "T12:00:00"));
     header.append(league, context);
 
     const isCollegeBasketball = game.sport === "cbb";
@@ -2290,7 +2441,8 @@ async function loadGames(yyyymmdd = null, silent = false) {
   let url;
   let timeout;
   let idleMode = "idle";
-  let favoriteSports = [];
+  let requestedFavorites = [];
+  let requestOptions;
 
   if (sport === "live") {
     const query = new URLSearchParams({ date: today });
@@ -2304,6 +2456,20 @@ async function loadGames(yyyymmdd = null, silent = false) {
     if (state.pgaDate) query.set("date", yyyymmddFromDateInput(date));
     url = "/pga/leaderboard?" + query.toString();
     if (date !== today) idleMode = "off";
+  } else if (isFavorites) {
+    requestedFavorites = [...(favoriteState.items?.values() || [])]
+      .sort((a, b) => favoriteKey(a).localeCompare(favoriteKey(b)))
+      .map(({ sport, team_id }) => ({ sport, team_id }));
+    url = "/api/favorites/scoreboard";
+    timeout = 30000;
+    requestOptions = {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestedFavorites),
+    };
+  } else if (sport === "nfl") {
+    const anchor = yyyymmdd ? isoFromYYYYMMDD(yyyymmdd) : state.nflWeekDate;
+    url = anchor ? "/api/nfl/scoreboard?date=" + encodeURIComponent(anchor) : "/api/nfl/scoreboard";
+    timeout = 20000;
   } else {
     date = yyyymmdd ? isoFromYYYYMMDD(yyyymmdd) : (picker?.value || getPersistedDate() || today);
     const espnDate = yyyymmddFromDateInput(date);
@@ -2311,23 +2477,17 @@ async function loadGames(yyyymmdd = null, silent = false) {
       if (picker) picker.value = date;
       persistDate(date);
     }
-    if (isFavorites) {
-      favoriteSports = [...new Set([...(favoriteState.items?.values() || [])].map((item) => item.sport))];
-      const query = new URLSearchParams({ date });
-      for (const selected of favoriteSports) query.append("sport", selected);
-      url = "/api/scoreboard?" + query.toString();
-    } else {
-      const query = new URLSearchParams(sport === "mlb"
-        ? { date: espnDate }
-        : { date_espn: espnDate, date_kp: date, sport });
-      if (sport === "cfb" && state.filters.cfb.division === "fbs") query.set("fbs_only", "true");
-      url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
-    }
+    const query = new URLSearchParams(sport === "mlb"
+      ? { date: espnDate }
+      : { date_espn: espnDate, date_kp: date, sport });
+    if (sport === "cfb" && state.filters.cfb.division === "fbs") query.set("fbs_only", "true");
+    url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
     if (date !== today) idleMode = "off";
   }
 
-  if (state.viewKey !== url) {
-    state.viewKey = url;
+  const viewKey = url + (requestOptions?.body || "");
+  if (state.viewKey !== viewKey) {
+    state.viewKey = viewKey;
     state.hasData = false;
     state.predictionsAvailable = false;
     setPollingMode("off");
@@ -2346,7 +2506,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
   const request = ++state.latestRequest;
   state.loading = true;
   try {
-    const data = isFavorites && !favoriteSports.length ? { games: [] } : await fetchScoreData(url, timeout);
+    const data = isFavorites && !requestedFavorites.length ? {} : await fetchScoreData(url, timeout, requestOptions);
     if (request !== state.latestRequest) return;
     clearError();
 
@@ -2363,10 +2523,9 @@ async function loadGames(yyyymmdd = null, silent = false) {
       else if (data.live?.length) pollMode = "golf";
     } else if (isFavorites) {
       renderLiveSlate(data);
-      const liveFavorites = data.games.filter((game) => game.state === "in" && gameMatchesFavorites(game, favoriteState.items));
-      if (!favoriteSports.length) pollMode = "off";
-      else if (idleMode !== "off" && liveFavorites.some((game) => game.sport !== "pga")) pollMode = "live";
-      else if (idleMode !== "off" && liveFavorites.length) pollMode = "golf";
+      if (!requestedFavorites.length) pollMode = "off";
+      else if (data.live?.some((game) => game.sport !== "pga")) pollMode = "live";
+      else if (data.live?.length) pollMode = "golf";
     } else if (sport === "pga") {
       renderPgaLeaderboard(data);
       if (idleMode !== "off" && data.event?.status?.state === "in") pollMode = "golf";
@@ -2377,6 +2536,11 @@ async function loadGames(yyyymmdd = null, silent = false) {
       if (idleMode !== "off" && state.mlbGames.some(isMlbLiveGame)) pollMode = "live";
     } else {
       const games = data.games || [];
+      if (sport === "nfl") {
+        state.nflWeekCurrent = data.current === true;
+        renderNflWeek(data);
+        pollMode = state.nflWeekCurrent ? "idle" : "off";
+      }
       if (sport === "cfb" || sport === "nfl") {
         const previous = new Map(state.games.map(game => [game.event_id, game]));
         state.games = games.map(game => keepFootballSituation(game, previous.get(game.event_id)));
@@ -2388,7 +2552,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
       if (sport === "cbb" || sport === "cfb") buildConferenceOptions();
       applySortAndRender();
       if (data.mode === "future") pollMode = "off";
-      else if (idleMode !== "off" && state.games.some(isLiveGame)) pollMode = "live";
+      else if (pollMode !== "off" && state.games.some(isLiveGame)) pollMode = "live";
     }
 
     const status = [];
@@ -2480,6 +2644,7 @@ function boot() {
   $("retryPreferences")?.addEventListener("click", () => syncScoreboardPreferences(true));
   wireSorting();
   wireFilters();
+  wireNflWeekNavigation();
 
   const isExistingTab = sessionStorage.getItem("sportsSlate_session_init") === "true";
   if (!isExistingTab) {
@@ -2508,7 +2673,8 @@ function boot() {
     const date = params.get("date") || "";
     setSport("pga", /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "", { allowHidden: true });
   } else {
-    setSport(initialSport);
+    const nflGameDate = initialSport === "nfl" && params.get("sport") === "nfl" ? params.get("date") || "" : "";
+    setSport(initialSport, /^\d{4}-\d{2}-\d{2}$/.test(nflGameDate) ? nflGameDate : "");
     openScheduleGame(params);
   }
 }

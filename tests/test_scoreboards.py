@@ -6,7 +6,7 @@ from unittest.mock import Mock, call, patch
 
 from fastapi import HTTPException
 
-from services import build, espn, espn_analytics, game_details, mlb_espn, pga_espn, slate, torvik
+from services import build, espn, espn_analytics, game_details, mlb_espn, nfl_weeks, pga_espn, slate, torvik
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -22,6 +22,44 @@ def game(event_id, state, start="2025-11-15T19:00:00Z", situation=None):
     if situation is not None:
         competition["situation"] = situation
     return {"id": event_id, "competitions": [competition]}
+
+
+class NflWeekTests(unittest.TestCase):
+    def test_week_uses_espn_calendar_and_each_games_eastern_date(self):
+        def week(number, label, start, end):
+            return {"value": number, "label": label, "startDate": start, "endDate": end}
+
+        calendar = {"season": {"year": 2026}, "leagues": [{"calendar": [
+            {"value": "2", "label": "Regular Season", "entries": [
+                week("13", "Week 13", "2026-12-02T08:00Z", "2026-12-09T07:59Z"),
+            ]},
+            {"value": "3", "label": "Postseason", "entries": [
+                week("1", "Wild Card", "2027-01-13T08:00Z", "2027-01-20T07:59Z"),
+            ]},
+        ]}]}
+        scoreboard = {"events": [
+            game("1", "post", "2026-12-04T01:15Z"),
+            game("2", "in", "2026-12-08T01:15Z"),
+        ]}
+        placeholder = game("3", "pre", "2027-01-16T05:00Z")
+        placeholder["competitions"][0]["timeValid"] = False
+        with (
+            patch.object(nfl_weeks, "snapshots", SnapshotCache()),
+            patch.object(nfl_weeks, "_feed", side_effect=[calendar, scoreboard, {"events": [placeholder]}]) as feed,
+        ):
+            regular = nfl_weeks.get_nfl_week(date(2026, 12, 7))
+            same_week = nfl_weeks.get_nfl_week(date(2026, 12, 6))
+            postseason = nfl_weeks.get_nfl_week(date(2027, 1, 16))
+
+        self.assertEqual(regular["week"]["label"], "Week 13")
+        self.assertEqual(regular["week"]["end"], "2026-12-08")
+        self.assertEqual([event["game_date"] for event in regular["games"]], ["2026-12-03", "2026-12-07"])
+        self.assertEqual(same_week["games"], regular["games"])
+        self.assertEqual(postseason["season"], 2026)
+        self.assertEqual(postseason["week"]["label"], "Wild Card")
+        self.assertEqual(postseason["games"][0]["game_date"], "2027-01-16")
+        self.assertIsNone(postseason["games"][0]["start_utc"])
+        self.assertEqual(feed.call_args_list, [call(2026, 2, 1), call(2026, 2, 13), call(2026, 3, 1)])
 
 
 class CollegeHockeyTests(unittest.TestCase):
@@ -875,6 +913,42 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual(data["live"], [])
         self.assertEqual([game["id"] for game in data["upcoming"]], ["today", "tomorrow"])
         self.assertEqual(data["unavailable_sports"], ["pga"])
+
+    def test_favorites_find_the_next_matching_game_and_keep_recent_results(self):
+        now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
+        yesterday = game("yesterday", "post", "2025-11-15T01:15:00Z")
+        today = game("today", "post", "2025-11-15T15:00:00Z")
+        upcoming = game("upcoming", "pre", "2025-11-17T01:15:00Z")
+        unmatched = game("unmatched", "pre", "2025-11-15T18:00:00Z")
+        unmatched["competitions"][0]["competitors"][1]["team"]["id"] = "17"
+        old = game("too-old", "post", "2025-11-13T18:00:00Z")
+        nfl = {
+            "20251114": [yesterday, old],
+            "20251115": [today, yesterday, unmatched],
+            "202511": [unmatched, upcoming, upcoming],
+        }
+
+        def scoreboard(sport, date_key):
+            events = nfl.get(date_key, []) if sport == "nfl" else (
+                [game("hockey-live", "in")] if date_key == "20251115" else []
+            )
+            return Snapshot({"events": events}, 123)
+
+        with patch.object(slate, "_scoreboard", side_effect=scoreboard):
+            data = slate.get_favorites_slate([("nfl", "2"), ("nhl", "")], now=now)
+        self.assertEqual([event["id"] for event in data["live"]], ["hockey-live"])
+        self.assertEqual([event["id"] for event in data["upcoming"]], ["upcoming"])
+        self.assertEqual([event["id"] for event in data["results"]], ["today", "yesterday"])
+
+    def test_favorites_keep_all_remaining_games_today_without_loading_later_dates(self):
+        now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
+        events = [game(str(index), "pre") for index in range(8)]
+        with patch.object(slate, "_scoreboard", side_effect=[
+            Snapshot({"events": events}, 123), Snapshot({"events": []}, 123),
+        ]) as provider:
+            data = slate.get_favorites_slate([("cbb", "")], now=now)
+        self.assertEqual(len(data["upcoming"]), 8)
+        self.assertEqual(provider.call_args_list, [call("cbb", "20251115"), call("cbb", "20251114")])
 
     def test_college_basketball_and_football_use_daily_lookahead_queries(self):
         def scoreboard(_sport, date_key):

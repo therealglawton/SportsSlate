@@ -71,13 +71,6 @@ function favoriteKey(item) {
   return item.sport + ":" + item.team_id;
 }
 
-function gameMatchesFavorites(game, items) {
-  return items.has(game.sport + ":") || ["away", "home"].some((side) => {
-    const id = game[side + "_team_id"];
-    return id && items.has(game.sport + ":" + id);
-  });
-}
-
 function setFavoriteStatus(message) {
   for (const id of ["favoriteManagerStatus", "gameDetailsFavoriteStatus"]) {
     const status = $(id);

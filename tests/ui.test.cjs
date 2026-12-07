@@ -176,32 +176,27 @@ test("football keeps the field through a timeout and clears it after a score", (
   assert.deepEqual(JSON.parse(result), [75, "Timeout · 3rd & 2", null]);
 });
 
-test("favorites match either team within its sport and follow leagues independently of hidden tabs", async () => {
+test("favorites query saved teams and leagues independently of the date picker and hidden tabs", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`
     (async () => {
       state.sport = "favorites";
       state.visibleSports = ["nba"];
       favoriteState.items = new Map([["cbb:130", {sport:"cbb",team_id:"130"}], ["nhl:", {sport:"nhl",team_id:""}]]);
-      const checks = [
-        {sport:"cbb",away_team_id:"130"},
-        {sport:"cbb",home_team_id:"130"},
-        {sport:"cfb",away_team_id:"130"},
-        {sport:"nhl"},
-        {sport:"nba"},
-      ].map((game) => gameMatchesFavorites(game, favoriteState.items));
-      let url;
+      let request;
       todayIsoLocal = () => "2025-11-15";
       clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderLiveSlate = () => {};
-      fetchScoreData = async (requested) => { url = requested; return { games: [] }; };
-      await loadGames();
-      return JSON.stringify({ checks, url });
+      fetchScoreData = async (url, timeout, options) => {
+        request = [url, options.method, JSON.parse(options.body)];
+        return { live: [], upcoming: [], results: [] };
+      };
+      await loadGames("20251101");
+      return JSON.stringify(request);
     })()
   `, context);
-  assert.deepEqual(JSON.parse(result), {
-    checks: [true, true, false, true, false],
-    url: "/api/scoreboard?date=2025-11-15&sport=cbb&sport=nhl",
-  });
+  assert.deepEqual(JSON.parse(result), ["/api/favorites/scoreboard", "POST", [
+    { sport: "cbb", team_id: "130" }, { sport: "nhl", team_id: "" },
+  ]]);
 });
 
 test("favorites league search matches league names, common abbreviations, and partial words", () => {
@@ -350,6 +345,24 @@ test("hockey uses three periods and distinguishes shootouts from playoff overtim
   });
 });
 
+test("the current NFL week puts live and upcoming games above results", () => {
+  const context = loadUi();
+  const result = vm.runInContext(`
+    const games = [
+      { event_id: "thursday", game_date: "2026-12-03", status_state: "post" },
+      { event_id: "monday", game_date: "2026-12-07", status_state: "pre" },
+      { event_id: "sunday-final", game_date: "2026-12-06", status_state: "post" },
+      { event_id: "sunday-live", game_date: "2026-12-06", status_state: "in" },
+      { event_id: "sunday-upcoming", game_date: "2026-12-06", status_state: "pre" },
+    ];
+    JSON.stringify([true, false].map(current => sortNflWeekGames(games, current).map(game => game.event_id)));
+  `, context);
+  assert.deepEqual(JSON.parse(result), [
+    ["sunday-live", "sunday-upcoming", "monday", "thursday", "sunday-final"],
+    ["thursday", "sunday-final", "sunday-live", "sunday-upcoming", "monday"],
+  ]);
+});
+
 test("live updates use one scoreboard request and failures preserve rendered scores", async () => {
   const context = loadUi();
   const result = await vm.runInContext(String.raw`
@@ -381,7 +394,7 @@ test("live updates use one scoreboard request and failures preserve rendered sco
   `, context);
   const { requests, failure, stale, recovered } = JSON.parse(result);
   assert.equal(requests.length, 4);
-  assert.ok(requests.every((url) => url.startsWith("/games?")));
+  assert.ok(requests.every((url) => url === "/api/nfl/scoreboard"));
   assert.deepEqual(failure.slice(0, 2), [7, 1]);
   assert.match(failure[2], /last available scores/);
   assert.deepEqual(stale, failure);
@@ -399,7 +412,7 @@ test("a delayed scoreboard response cannot replace another sport", async () => {
       applySortAndRender = () => {};
       let finishNfl;
       fetchScoreData = (url) => {
-        if (url.endsWith("nfl")) return new Promise((resolve) => { finishNfl = resolve; });
+        if (url === "/api/nfl/scoreboard") return new Promise((resolve) => { finishNfl = resolve; });
         return Promise.resolve({ games: [{ home_score: 28 }] });
       };
       const old = loadGames();

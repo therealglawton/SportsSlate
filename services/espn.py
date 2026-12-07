@@ -42,6 +42,10 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb", *, fbs_only: bool = Fal
     elif sport == "cfb":
         # Group 80 is FBS. Group 99 also includes FCS, D-II and D-III.
         params["groups"] = 80 if fbs_only else 99
+    return request_scoreboard(url, params)
+
+
+def request_scoreboard(url: str, params: dict) -> dict:
     try:
         r = requests.get(url, params=params, timeout=8)
     except Exception as e:
