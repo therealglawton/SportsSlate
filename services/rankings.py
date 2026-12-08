@@ -19,7 +19,7 @@ COLLEGE_POLLS = {
 PRO_LEAGUES = {"nfl": 32, "nba": 30, "nhl": 32, "mlb": 30}
 RANKING_SPORTS = (*COLLEGE_POLLS, *PRO_LEAGUES)
 ESPN_SEARCH = "https://site.api.espn.com/apis/search/v2"
-NFL_POWER_RANKINGS_TTL = 300
+ESPN_RANKINGS_TTL = 300
 RANK_HEADING = re.compile(r"<h(?P<level>[2-4])\b[^>]*>(.*?)</h(?P=level)\s*>", re.I | re.S)
 TEAM_RANK = re.compile(r"(?:No\.\s*)?(\d+)[.)]\s+(.+?)(?:\s*\(([0-9-]+)\))?$", re.I)
 PUBLISHED = re.compile(r'"datePublished"\s*:\s*"(\d{4}-\d{2}-\d{2})')
@@ -35,7 +35,7 @@ def _date_label(value: str) -> str:
 
 def get_college_poll(sport: str, poll: str) -> dict | None:
     path = _sport_path(sport)
-    data = _feed(f"https://site.api.espn.com/apis/site/v2/sports/{path}/rankings", ttl=900)
+    data = _feed(f"https://site.api.espn.com/apis/site/v2/sports/{path}/rankings", ttl=ESPN_RANKINGS_TTL)
     ranking = next((row for row in (data or {}).get("rankings", []) if row.get("type") == poll), None)
     if not ranking:
         return None
@@ -109,8 +109,8 @@ def get_power_rankings(sport: str) -> dict:
                 candidates.append((int(article[1]), link))
         if not candidates:
             raise ValueError("ESPN search returned no power rankings.")
-        # ESPN may update a previous week's story and return it before the newer story.
-        _, url = max(candidates) if sport == "nfl" else candidates[0]
+        # ESPN can return an edited older story ahead of the new edition.
+        _, url = max(candidates)
         response = requests.get(url, headers={"User-Agent": "SportsSlate/1.0", "Accept": "text/html"}, timeout=5)
         response.raise_for_status()
         rows = _article_rows(response.text, get_team_directory_snapshot(sport).data, PRO_LEAGUES[sport])
@@ -120,8 +120,7 @@ def get_power_rankings(sport: str) -> dict:
             "date": _date_label(published[1]) if published else "",
         }
 
-    ttl = NFL_POWER_RANKINGS_TTL if sport == "nfl" else 21600
     try:
-        return snapshots.get(("espn-power-rankings", sport), fetch, ttl=ttl, max_stale=604800).data
+        return snapshots.get(("espn-power-rankings", sport), fetch, ttl=ESPN_RANKINGS_TTL, max_stale=604800).data
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise FeedUnavailable from exc

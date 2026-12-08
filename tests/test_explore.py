@@ -57,28 +57,37 @@ class ExploreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rankings._article_rows(article, teams, expected=3)
 
-    def test_nfl_power_rankings_choose_the_new_article_and_refresh_within_five_minutes(self):
-        old = "https://www.espn.com/nfl/story/_/id/50645384/nfl-power-rankings-week-13"
-        new = "https://www.espn.com/nfl/story/_/id/50715453/nfl-power-rankings-week-14"
-        search = {"results": [{"contents": [
-            {"displayName": "NFL Power Rankings: Week 13", "link": {"web": old}, "published": "2026-12-08T17:49:03Z"},
-            {"displayName": "NFL Power Rankings: Week 14", "link": {"web": new}, "published": "2026-12-08T17:05:42Z"},
-        ]}]}
+    def test_espn_power_rankings_choose_the_new_article_and_refresh_within_five_minutes(self):
         teams = [{"team_id": "1", "label": "Detroit Lions"}, {"team_id": "2", "label": "Chicago Bears"}]
-        cache = SnapshotCache()
-        with (
-            patch.object(rankings, "snapshots", wraps=cache) as snapshots,
-            patch.object(rankings, "PRO_LEAGUES", {"nfl": 2}),
-            patch.object(rankings, "get_team_directory_snapshot", return_value=Snapshot(teams, 123)),
-            patch.object(rankings.requests, "get") as get,
-        ):
-            get.return_value.json.return_value = search
-            get.return_value.text = '<h2>1. Detroit Lions</h2><h2>2. Chicago Bears</h2>"datePublished":"2026-12-08"'
-            data = rankings.get_power_rankings("nfl")
-        self.assertEqual(data["source"], new)
-        self.assertEqual(data["date"], "Dec 8, 2026")
-        self.assertEqual(get.call_args_list[1].args[0], new)
-        self.assertEqual(snapshots.get.call_args.kwargs["ttl"], 300)
+        for sport in rankings.PRO_LEAGUES:
+            base = f"https://www.espn.com/{sport}/story/_/id"
+            old = f"{base}/50645384/older-rankings"
+            new = f"{base}/50715453/newer-rankings"
+            search = {"results": [{"contents": [
+                {"displayName": f"{sport.upper()} Power Rankings", "link": {"web": old}, "published": "2026-12-08T17:49:03Z"},
+                {"displayName": f"{sport.upper()} Power Rankings", "link": {"web": new}, "published": "2026-12-08T17:05:42Z"},
+            ]}]}
+            with (
+                self.subTest(sport=sport),
+                patch.object(rankings, "snapshots", wraps=SnapshotCache()) as snapshots,
+                patch.object(rankings, "PRO_LEAGUES", {sport: 2}),
+                patch.object(rankings, "get_team_directory_snapshot", return_value=Snapshot(teams, 123)),
+                patch.object(rankings.requests, "get") as get,
+            ):
+                get.return_value.json.return_value = search
+                get.return_value.text = '<h2>1. Detroit Lions</h2><h2>2. Chicago Bears</h2>"datePublished":"2026-12-08"'
+                data = rankings.get_power_rankings(sport)
+                self.assertEqual(data["source"], new)
+                self.assertEqual(data["date"], "Dec 8, 2026")
+                self.assertEqual(get.call_args_list[1].args[0], new)
+                self.assertEqual(snapshots.get.call_args.kwargs["ttl"], 300)
+
+    def test_espn_college_polls_refresh_within_five_minutes(self):
+        with patch.object(rankings, "_feed", return_value={}) as feed:
+            for sport, polls in rankings.COLLEGE_POLLS.items():
+                with self.subTest(sport=sport):
+                    rankings.get_college_poll(sport, next(iter(polls)))
+                    self.assertEqual(feed.call_args.kwargs["ttl"], 300)
 
     def test_college_hockey_player_uses_espn_core_and_college_hockey_has_no_standings(self):
         athlete = {
