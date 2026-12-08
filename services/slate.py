@@ -238,7 +238,7 @@ def _rank_probabilities(cards: list[dict]) -> dict:
     return probabilities
 
 
-def _sort_live(cards: list[dict], probabilities: dict | None = None) -> list[dict]:
+def _sort_live(cards: list[dict]) -> list[dict]:
     def score_margin(card: dict) -> float:
         away, home = card.get("away_score"), card.get("home_score")
         return abs(home - away) if home is not None and away is not None else float("inf")
@@ -261,13 +261,12 @@ def _sort_live(cards: list[dict], probabilities: dict | None = None) -> list[dic
                     return 1
         return 2 if period >= threshold else 3
 
-    if probabilities is None:
-        probability_candidates = []
-        for group in range(4):
-            candidates = [card for card in cards if phase(card) == group]
-            if len(candidates) > 1:
-                probability_candidates.extend(card for card in candidates if card["sport"] != "mch")
-        probabilities = _rank_probabilities(probability_candidates)
+    probability_candidates = []
+    for group in range(4):
+        candidates = [card for card in cards if phase(card) == group]
+        if len(candidates) > 1:
+            probability_candidates.extend(card for card in candidates if card["sport"] != "mch")
+    probabilities = _rank_probabilities(probability_candidates)
 
     def closeness(card: dict, probability: dict | None) -> int:
         """0 for a toss-up, 1 for competitive, 2 for lopsided."""

@@ -20,7 +20,6 @@ from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
 from services.nfl_weeks import get_nfl_week
 from services.pga_espn import get_pga_leaderboard
 from services.slate import SPORTS, Sport, get_day_slate, get_favorites_slate, get_live_slate
-from services.live_demo import get_demo_live_slate  # Temporary: Live Now test games
 from services.team_search import search_teams
 from services.torvik import get_team_comparison
 
@@ -194,13 +193,7 @@ def games(
 
 
 @app.get("/api/live")
-def live_slate(
-    date: Date | None = None, sport: list[Sport] | None = Query(default=None), major_only: bool = False,
-    demo: bool = False,
-):
-    # Temporary: fictional games for testing Live Now, requested only by pages opened with ?demoLive=1.
-    if demo:
-        return get_demo_live_slate(sport or list(SPORTS))
+def live_slate(date: Date | None = None, sport: list[Sport] | None = Query(default=None), major_only: bool = False):
     return get_live_slate(sport or list(SPORTS), date or datetime.now(TZ).date(), major_only=major_only)
 
 
