@@ -2328,11 +2328,13 @@ function captureLiveSlateScroll() {
   const board = $("cardBoard");
   if (!board || !window.scrollY || board.getBoundingClientRect().top > 0) return null;
   const anchors = new Map();
-  for (const card of board.querySelectorAll("[data-live-game]")) {
+  const order = new Map();
+  for (const [index, card] of [...board.querySelectorAll("[data-live-game]")].entries()) {
+    order.set(card.dataset.liveGame, index);
     const rect = card.getBoundingClientRect();
     if (rect.bottom > 0 && rect.top < window.innerHeight) anchors.set(card.dataset.liveGame, rect.top);
   }
-  return { y: window.scrollY, anchors };
+  return { y: window.scrollY, anchors, order };
 }
 
 function restoreLiveSlateScroll(position) {
@@ -2343,13 +2345,15 @@ function restoreLiveSlateScroll(position) {
   for (const [key, top] of position.anchors) {
     const card = cards.get(key);
     if (!card) continue;
-    y = window.scrollY + card.getBoundingClientRect().top - top;
+    const anchoredY = window.scrollY + card.getBoundingClientRect().top - top;
+    if (Math.abs(anchoredY - position.y) > window.innerHeight / 2) continue;
+    y = anchoredY;
     break;
   }
   if (Math.abs(y - window.scrollY) >= 1) window.scrollTo({ top: y, behavior: "instant" });
 }
 
-function renderLiveSlate(data) {
+function renderLiveSlate(data, order = null) {
   const board = $("cardBoard");
   if (!board) return;
   const focusKey = focusedGameDetailsKey(board);
@@ -2363,6 +2367,11 @@ function renderLiveSlate(data) {
   ] : [];
   const groupHeadings = new Map(groups.filter(([, games]) => games.length).map(([label, games]) => [games[0], label]));
   const cards = isFavorites ? groups.flatMap(([, games]) => games) : live.length ? live : upcoming;
+  if (order) {
+    // Scores still refresh, but a change in game priority should not move the list mid-scroll.
+    const rank = game => order.get(game.sport + ":" + game.id) ?? order.size;
+    cards.sort((a, b) => rank(a) - rank(b));
+  }
 
   const heading = $("liveSlateHeading");
   if (heading) {
@@ -2604,7 +2613,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     document.documentElement.classList.toggle("future", isSportSchedule && sport !== "mlb" && data.mode === "future");
     let pollMode = idleMode;
     if (sport === "live") {
-      renderLiveSlate(data);
+      renderLiveSlate(data, scrollPosition?.order);
       if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
     } else if (isFavorites) {
