@@ -18,7 +18,7 @@
     return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(value => String(value).padStart(2, "0")).join("-");
   };
   const today = dateAt(0);
-  const startAt = hour => new Date(today + `T${String(hour).padStart(2, "0")}:00:00`).toISOString();
+  const startAt = (hour, day = today) => new Date(day + `T${String(hour).padStart(2, "0")}:00:00`).toISOString();
   const fixtureDay = (value) => (value || today).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
   const gameKey = ({ sport, event_id, team_id }) => `${sport}:${event_id ? `game:${event_id}` : team_id}`;
   const team = (seed, league) => {
@@ -49,7 +49,7 @@
   const elapsedTime = () => elapsed + (runningSince === null ? 0 : performance.now() - runningSince);
   const currentTick = () => Math.floor(elapsedTime() / 3000) % 120;
 
-  function makeGame({ sport, count, league, index, id, away, home }, tick) {
+  function makeGame({ sport, count, league, index, id, away, home }, tick, day = today) {
     const [, periods, periodSeconds, baseline, increment] = leagues[sport];
     const upcoming = index >= count && tick < (index === count ? 8 : 30);
     const swingGame = index === 1 && ["cbb", "nba", "nfl", "nhl"].includes(sport);
@@ -75,7 +75,7 @@
     const conference = major ? { id: "8", name: "Big Ten" } : { id: "99", name: "Demo Conference" };
 
     return {
-      id, sport, date: today, title: `${away.name} at ${home.name}`, start: startAt(upcoming ? 19 : 12),
+      id, sport, date: day, title: `${away.name} at ${home.name}`, start: startAt(upcoming ? 19 : 12, day),
       away: away.name, home: home.name, away_full_name: away.name, home_full_name: home.name,
       away_abbr: away.abbr, home_abbr: home.abbr, away_logo: away.logo, home_logo: home.logo,
       away_team_id: away.id, home_team_id: home.id, away_conf: conference, home_conf: conference,
@@ -97,6 +97,11 @@
       } } : {}),
     };
   }
+
+  const tomorrow = dateAt(1);
+  const futureGames = entries.filter(entry => entry.index === 0).map(entry => makeGame({
+    ...entry, id: String(Number(entry.id) + 1000), index: entry.count,
+  }, 0, tomorrow));
 
   const scoreGame = game => ({
     ...game, event_id: game.id, start_utc: game.start, game_date: game.date, status_state: game.state, status_detail: game.detail,
@@ -175,15 +180,17 @@
     }
     if (pathname === "/api/favorites/scoreboard") {
       const wanted = JSON.parse(options.body);
-      const matches = games.filter(game => wanted.some(item => item.sport === game.sport && (
+      const window = params.get("window");
+      const candidates = window === "recent" ? games : window === "later" ? futureGames : [...games, ...futureGames];
+      const matches = candidates.filter(game => wanted.some(item => item.sport === game.sport && (
         item.event_id ? item.event_id === game.id && item.date === game.date
           : !item.team_id || [game.home_team_id, game.away_team_id].includes(item.team_id)
       )));
-      return json({ live: matches.filter(game => game.state === "in"), upcoming: matches.filter(game => game.state === "pre"),
+      return json({ date: today, live: matches.filter(game => game.state === "in"), upcoming: matches.filter(game => game.state === "pre"),
         results: matches.filter(game => game.state === "post"), lookahead_days: 7 });
     }
     if (pathname.startsWith("/api/game-details/")) {
-      const game = games.find(game => pathname === `/api/game-details/${game.sport}/${game.id}`);
+      const game = [...games, ...futureGames].find(game => pathname === `/api/game-details/${game.sport}/${game.id}`);
       return game ? json(details(game)) : json({ detail: "Demo game not found" }, 404);
     }
     if (pathname === "/api/teams/search" || pathname === "/api/directory/search") {

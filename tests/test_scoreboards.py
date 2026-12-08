@@ -1093,6 +1093,35 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual([event["id"] for event in data["upcoming"]],
                          [str(index) for index in range(8)] + ["tomorrow", "final-day"])
 
+    def test_favorites_windows_load_disjoint_dates_and_preserve_saved_games(self):
+        now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
+        today = game("today", "pre")
+        future = game("future", "pre", "2025-11-16T19:00:00Z")
+        saved_games = [
+            ("nba", "expired", date(2025, 11, 13)), ("nba", "final", date(2025, 11, 14)),
+            ("nba", "saved-later", date(2025, 11, 25)),
+        ]
+        fixtures = {
+            ("nhl", "20251115"): [today], ("nhl", "202511"): [today, future],
+            ("nba", "20251114"): [game("final", "post", "2025-11-14T21:00:00Z")],
+            ("nba", "20251125"): [game("saved-later", "pre", "2025-11-25T21:00:00Z")],
+        }
+
+        def scoreboard(sport, date_key):
+            return Snapshot({"events": fixtures.get((sport, date_key), [])}, 123)
+
+        with patch.object(slate, "_scoreboard", side_effect=scoreboard) as provider:
+            recent = slate.get_favorites_slate([("nhl", "2")], now=now, saved_games=saved_games, window="recent")
+            self.assertCountEqual(provider.call_args_list, [call("nhl", "20251114"), call("nba", "20251114"), call("nhl", "20251115")])
+            provider.reset_mock()
+            later = slate.get_favorites_slate([("nhl", "2")], now=now, saved_games=saved_games, window="later")
+            self.assertCountEqual(provider.call_args_list, [call("nhl", "202511"), call("nba", "20251125")])
+
+        self.assertEqual([card["id"] for card in recent["upcoming"]], ["today"])
+        self.assertEqual([card["id"] for card in recent["results"]], ["final"])
+        self.assertEqual([card["id"] for card in later["upcoming"]], ["future", "saved-later"])
+        self.assertEqual(later["results"], [])
+
     def test_college_basketball_and_football_use_daily_lookahead_queries(self):
         def scoreboard(_sport, date_key):
             if date_key == "20251116":

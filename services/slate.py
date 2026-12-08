@@ -17,6 +17,7 @@ from services.snapshots import Snapshot
 from utils.dates import TZ
 
 Sport = Literal["mlb", "nfl", "cfb", "cbb", "nba", "nhl", "mch", "pga", "wvb"]
+FavoritesWindow = Literal["all", "recent", "later"]
 SPORTS: tuple[Sport, ...] = ("mlb", "nfl", "cfb", "cbb", "nba", "nhl", "mch", "pga", "wvb")
 UPCOMING_LIMIT = 6
 LOOKAHEAD_DAYS = 7
@@ -293,9 +294,9 @@ def _sort_live(cards: list[dict]) -> list[dict]:
 def _upcoming_window(
     sports: list[Sport], selected_date: date, now: datetime, eligible,
     today_cards: list[dict], stale: set[Sport], unavailable: set[Sport],
-    *, limit: int | None = UPCOMING_LIMIT,
+    *, limit: int | None = UPCOMING_LIMIT, lookahead_days: int = LOOKAHEAD_DAYS, include_today: bool = True,
 ) -> list[dict]:
-    lookahead = min(LOOKAHEAD_DAYS, (date.max - selected_date).days)
+    lookahead = min(lookahead_days, (date.max - selected_date).days)
     end_date = selected_date + timedelta(days=lookahead)
 
     def scheduled(cards: list[dict]) -> list[dict]:
@@ -303,6 +304,7 @@ def _upcoming_window(
             card for card in cards
             if card["state"] == "pre" and (start := _start_time(card["start"])) is not None
             and start >= now and selected_date <= start.astimezone(TZ).date() <= end_date
+            and (include_today or card["date"] > selected_date.isoformat())
             and eligible(card)
         ]
 
@@ -338,7 +340,7 @@ def _upcoming_window(
 
 def get_favorites_slate(
     favorites: list[tuple[Sport, str]], *, saved_games: Sequence[tuple[Sport, str, date]] = (),
-    now: datetime | None = None,
+    now: datetime | None = None, window: FavoritesWindow = "all",
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
@@ -349,58 +351,73 @@ def get_favorites_slate(
         interests.setdefault(sport, set()).add(team_id)
 
     def eligible(card: dict) -> bool:
-        ids = interests[card["sport"]]
+        ids = interests.get(card["sport"], ())
         return "" in ids or any(card.get(side + "_team_id") in ids for side in ("home", "away"))
 
-    sports = list(interests)
-    today_cards, stale, unavailable = _load(sports, today.strftime("%Y%m%d"), today)
-    yesterday_cards, old_stale, old_unavailable = _load(sports, yesterday.strftime("%Y%m%d"), yesterday)
-    stale.update(old_stale)
-    unavailable.update(old_unavailable)
-    recent = {}
-    for card in yesterday_cards + today_cards:
-        if eligible(card) and first_result_date <= card["date"] <= last_result_date:
-            recent[(card["sport"], card["id"])] = card
-    live = [card for card in recent.values() if card["state"] == "in"]
-    results = [card for card in recent.values() if card["state"] == "post"]
-    upcoming = _upcoming_window(
-        sports, today, now, eligible, today_cards, stale, unavailable, limit=None,
-    )
-    if saved_games:
-        dates: dict[date, dict[Sport, set[str]]] = {}
-        for sport, event_id, game_date in saved_games:
-            if sport != "pga":
-                dates.setdefault(game_date, {}).setdefault(sport, set()).add(event_id)
-                if sport not in sports:
-                    sports.append(sport)
+    saved_by_date: dict[date, dict[Sport, set[str]]] = {}
+    for sport, event_id, game_date in saved_games:
+        if sport == "pga" or game_date < yesterday:
+            continue
+        if (window == "recent" and game_date > today) or (window == "later" and game_date <= today):
+            continue
+        saved_by_date.setdefault(game_date, {}).setdefault(sport, set()).add(event_id)
 
+    stale: set[Sport] = set()
+    unavailable: set[Sport] = set()
+    today_cards = []
+    recent = {}
+    saved = []
+
+    def load_date(day, sports):
+        return _load(sports, day.strftime("%Y%m%d"), day)
+
+    def collect_saved(cards, ids):
+        return [card for card in cards if str(card["id"]) in ids.get(card["sport"], ())]
+
+    if window != "later":
+        for day in (yesterday, today):
+            ids = saved_by_date.pop(day, {})
+            cards, cached, missing = load_date(day, list(dict.fromkeys((*interests, *ids))))
+            stale.update(cached)
+            unavailable.update(missing)
+            matched = [card for card in cards if eligible(card)]
+            saved.extend(collect_saved(cards, ids))
+            if day == today:
+                today_cards = matched
+            for card in matched:
+                if first_result_date <= card["date"] <= last_result_date:
+                    recent[(card["sport"], card["id"])] = card
+
+    upcoming = _upcoming_window(
+        list(interests), today, now, eligible, today_cards, stale, unavailable, limit=None,
+        lookahead_days=0 if window == "recent" else LOOKAHEAD_DAYS, include_today=window != "later",
+    )
+    if saved_by_date:
         def load_saved(entry):
-            game_date, ids = entry
-            cards, cached, missing = _load(list(ids), game_date.strftime("%Y%m%d"), game_date)
-            return [card for card in cards if str(card["id"]) in ids[card["sport"]]], cached, missing
+            day, ids = entry
+            cards, cached, missing = load_date(day, list(ids))
+            return collect_saved(cards, ids), cached, missing
 
         with ThreadPoolExecutor(max_workers=4) as saved_pool:
-            saved = []
-            for cards, cached, missing in saved_pool.map(load_saved, dates.items()):
+            for cards, cached, missing in saved_pool.map(load_saved, saved_by_date.items()):
                 saved.extend(cards)
                 stale.update(cached)
                 unavailable.update(missing)
 
-        def merge(cards, state):
-            return list({(card["sport"], card["id"]): card
-                         for card in cards + [item for item in saved if item["state"] == state]}.values())
+    def merge(cards, state):
+        return list({(card["sport"], card["id"]): card
+                     for card in (*cards, *saved) if card["state"] == state}.values())
 
-        live = merge(live, "in")
-        upcoming = sorted(merge(upcoming, "pre"), key=lambda card: (card["date"], _start_time(card["start"]) or now))
-        results = merge(results, "post")
+    live = merge(recent.values(), "in")
+    upcoming = sorted(merge(upcoming, "pre"), key=lambda card: (card["date"], _start_time(card["start"]) or now))
     results = sorted(
-        (card for card in results if first_result_date <= card["date"] <= last_result_date),
+        (card for card in merge(recent.values(), "post") if first_result_date <= card["date"] <= last_result_date),
         key=lambda card: (card["date"], card["start"] or ""), reverse=True,
     )
     return {
-        "live": live, "upcoming": upcoming, "results": results, "lookahead_days": LOOKAHEAD_DAYS,
-        "stale_sports": [sport for sport in sports if sport in stale],
-        "unavailable_sports": [sport for sport in sports if sport in unavailable],
+        "date": last_result_date, "live": live, "upcoming": upcoming, "results": results, "lookahead_days": LOOKAHEAD_DAYS,
+        "stale_sports": [sport for sport in SPORTS if sport in stale],
+        "unavailable_sports": [sport for sport in SPORTS if sport in unavailable],
     }
 
 

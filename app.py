@@ -19,7 +19,7 @@ from services.game_details import GameSport, get_game_details
 from services.mlb_espn import get_mlb_games, get_mlb_scoreboard_snapshot
 from services.nfl_weeks import get_nfl_week
 from services.pga_espn import get_pga_leaderboard
-from services.slate import SPORTS, Sport, get_day_slate, get_favorites_slate, get_live_slate
+from services.slate import SPORTS, FavoritesWindow, Sport, get_day_slate, get_favorites_slate, get_live_slate
 from services.team_search import search_teams
 from services.torvik import get_team_comparison
 
@@ -229,10 +229,10 @@ class FavoriteScoreboardSelection(BaseModel):
 
 
 @app.post("/api/favorites/scoreboard")
-def favorites_scoreboard(favorites: list[FavoriteScoreboardSelection]):
+def favorites_scoreboard(favorites: list[FavoriteScoreboardSelection], window: FavoritesWindow = "all"):
     teams = [(item.sport, item.team_id) for item in favorites if item.event_id is None]
     games = [(item.sport, item.event_id, item.date) for item in favorites if item.event_id and item.date]
-    return get_favorites_slate(teams, saved_games=games) if games else get_favorites_slate(teams)
+    return get_favorites_slate(teams, saved_games=games, window=window)
 
 
 @app.get("/api/nfl/scoreboard")

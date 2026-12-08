@@ -222,20 +222,59 @@ test("favorites query saved teams and leagues independently of the date picker a
       state.sport = "favorites";
       state.visibleSports = ["nba"];
       favoriteState.items = new Map([["cbb:130", {sport:"cbb",team_id:"130"}], ["nhl:", {sport:"nhl",team_id:""}]]);
-      let request;
+      const requests = [];
       todayIsoLocal = () => "2025-11-15";
       clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderLiveSlate = () => {};
       fetchScoreData = async (url, timeout, options) => {
-        request = [url, options.method, JSON.parse(options.body)];
-        return { live: [], upcoming: [], results: [] };
+        requests.push([url, options.method, JSON.parse(options.body)]);
+        return { date: "2025-11-15", live: [], upcoming: [], results: [] };
       };
       await loadGames("20251101");
-      return JSON.stringify(request);
+      return JSON.stringify(requests);
     })()
   `, context);
-  assert.deepEqual(JSON.parse(result), ["/api/favorites/scoreboard", "POST", [
-    { sport: "cbb", team_id: "130" }, { sport: "nhl", team_id: "" },
-  ]]);
+  const body = [{ sport: "cbb", team_id: "130" }, { sport: "nhl", team_id: "" }];
+  assert.deepEqual(JSON.parse(result), [
+    ["/api/favorites/scoreboard?window=recent", "POST", body],
+    ["/api/favorites/scoreboard?window=later", "POST", body],
+  ]);
+});
+
+test("Favorites renders recent scores first and keeps the latest scores when the schedule arrives", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      state.sport = "favorites";
+      favoriteState.items = new Map([["nba:", { sport: "nba", team_id: "" }]]);
+      const renders = [];
+      const date = "2025-11-15";
+      let finishSchedule;
+      let score = 0;
+      let scheduleRequests = 0;
+      clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = () => {};
+      renderLiveSlate = data => renders.push([data.live[0].home_score, data.upcoming.map(game => game.id)]);
+      fetchScoreData = url => {
+        if (url.endsWith("window=later")) {
+          scheduleRequests++;
+          return new Promise(resolve => { finishSchedule = resolve; });
+        }
+        return Promise.resolve({ date, live: [{ id: "live", sport: "nba", state: "in", home_score: ++score }],
+          upcoming: [{ id: "today", sport: "nba", date }] });
+      };
+
+      await loadGames();
+      await loadGames(null, true);
+      finishSchedule({ date, upcoming: [{ id: "today", sport: "nba", date },
+        { id: "later", sport: "nba", date: "2025-11-16" }] });
+      await Promise.resolve();
+      await loadGames(null, true);
+      return JSON.stringify({ renders, scheduleRequests });
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {
+    renders: [[1, ["today"]], [2, ["today"]], [2, ["today", "later"]], [3, ["today", "later"]]],
+    scheduleRequests: 1,
+  });
 });
 
 test("favorites league search matches league names, common abbreviations, and partial words", () => {
