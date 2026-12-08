@@ -14,8 +14,8 @@ on iPhone, so check changes against iOS Safari behavior, not only desktop Chrome
 
 ## Busy Saturday
 
-Run `SPORTSSLATE_ENABLE_BUSY_SATURDAY=1 python -m uvicorn app:app --port 8799`, then open
-`http://localhost:8799/dev/busy-saturday`. The route is disabled unless the flag is set.
+Open `/dev/busy-saturday` on any SportsSlate instance. For local development, run
+`python -m uvicorn app:app --port 8799` and open `http://localhost:8799/dev/busy-saturday`.
 It loads the regular scoreboard and supplies simulated responses in the browser, including a
 demo account with seeded favorites. Pause, advance one update, or reset the clock to reproduce
 UI issues. Keep fixtures in `static/js/busy_saturday.js` in sync with API response shape changes.

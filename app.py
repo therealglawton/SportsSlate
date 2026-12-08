@@ -100,8 +100,6 @@ def ui():
 
 @app.get("/dev/busy-saturday", response_class=HTMLResponse, include_in_schema=False)
 def busy_saturday():
-    if os.getenv("SPORTSSLATE_ENABLE_BUSY_SATURDAY") != "1":
-        raise HTTPException(status_code=404)
     return render_scoreboard(demo=True)
 
 

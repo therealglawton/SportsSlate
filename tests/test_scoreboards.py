@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
-import os
 from threading import Barrier
 import unittest
 from unittest.mock import Mock, call, patch
@@ -16,13 +15,12 @@ from services.snapshots import Snapshot, SnapshotCache
 
 
 class BusySaturdayTests(unittest.TestCase):
-    def test_demo_is_opt_in_and_uses_the_shared_scoreboard(self):
-        with TestClient(app) as client, patch.dict(os.environ, {"SPORTSSLATE_ENABLE_BUSY_SATURDAY": "0"}):
-            self.assertEqual(client.get("/dev/busy-saturday").status_code, 404)
-            with patch.dict(os.environ, {"SPORTSSLATE_ENABLE_BUSY_SATURDAY": "1"}):
-                demo = client.get("/dev/busy-saturday")
-                public = client.get("/ui")
+    def test_demo_has_a_direct_url_and_uses_the_shared_scoreboard(self):
+        with TestClient(app) as client:
+            demo = client.get("/dev/busy-saturday")
+            public = client.get("/ui")
         self.assertEqual(demo.status_code, 200)
+        self.assertEqual(demo.headers["X-Robots-Tag"], "noindex")
         self.assertIn("busy_saturday.js", demo.text)
         self.assertNotIn("busy_saturday.js", public.text)
         for shared in ('id="cardBoard"', '/static/js/ui.js?', '/static/js/game_details.js?', '/static/css/ui.css?'):
