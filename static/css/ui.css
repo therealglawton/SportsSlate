@@ -1102,7 +1102,7 @@ a.game-details-team-identity:focus-visible {
   padding: 0 16px 8px;
 }
 
-.game-details-sections button, .game-details-stats-views button {
+.game-details-sections button, .game-details-stats-views button, .game-details-play-filters button {
   min-height: 40px;
   padding: 5px 10px;
   color: var(--text);
@@ -1114,7 +1114,8 @@ a.game-details-team-identity:focus-visible {
 }
 
 .game-details-sections button[aria-pressed="true"],
-.game-details-stats-views button[aria-pressed="true"] {
+.game-details-stats-views button[aria-pressed="true"],
+.game-details-play-filters button[aria-pressed="true"] {
   background: #111827;
   border-color: #111827;
   color: #fff;
@@ -1352,14 +1353,44 @@ a.game-details-team-identity:focus-visible {
 
 .game-details-plays li {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
-  gap: 8px;
+  gap: 3px;
   padding-block: 6px;
   border-bottom: 1px solid var(--border);
   font-size: 13px;
 }
 
 .game-details-plays li .muted { font-size: 12px; }
+
+.game-details-play-filters {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.game-details-play-group {
+  border-bottom: 1px solid var(--border);
+  padding: 9px 0;
+}
+
+.game-details-play-group h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.game-details-play-group summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.game-details-play-group summary .muted {
+  display: block;
+  padding-left: 16px;
+  font-size: 12px;
+}
+
+.game-details-play-group li:last-child {
+  border-bottom: 0;
+}
 .game-details-footer {
   grid-row: 5;
   border-top: 1px solid var(--border);

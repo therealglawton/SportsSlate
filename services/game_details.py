@@ -10,45 +10,18 @@ from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_sn
 from services.espn_analytics import latest_win_probability, matchup_predictor
 from services.explore import FeedUnavailable, get_scheduled_event
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
+from services.play_by_play import play_log
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import snapshots
 
 GameSport = Literal["nfl", "cfb", "cbb", "nba", "nhl", "mch", "mlb", "wvb"]
 HOCKEY_SPORTS = {"nhl", "mch"}
 logger = logging.getLogger(__name__)
-RECENT_PLAY_LIMIT = 6
-
-
-def _recent_plays(payload: dict, sport: GameSport) -> list[dict]:
-    if sport in {"cbb", "nba", *HOCKEY_SPORTS}:
-        plays = payload.get("plays") or []
-    else:
-        drives = payload.get("drives") or {}
-        all_drives = [*(drives.get("previous") or []), drives.get("current") or {}]
-        plays = [play for drive in all_drives for play in drive.get("plays") or []]
-
-    recent = []
-    seen = set()
-    for play in reversed(plays):
-        text = str(play.get("text") or play.get("shortText") or "").strip()
-        lower = text.lower()
-        if not text or lower.startswith(("start of", "end of")) or lower in ("start game", "end game", "game start", "game end", "halftime"):
-            continue
-        period = (play.get("period") or {}).get("number")
-        clock = (play.get("clock") or {}).get("displayValue") or ""
-        key = play.get("id") or (period, clock, text)
-        if key in seen:
-            continue
-        seen.add(key)
-        recent.append({"text": text, "period": period, "clock": clock, "scoring": bool(play.get("scoringPlay"))})
-        if len(recent) == RECENT_PLAY_LIMIT:
-            break
-    return recent
 
 
 def _fetch_espn_summary(sport: GameSport, event_id: str) -> dict:
-    league_url = ESPN_SCOREBOARD_URLS[sport].removesuffix("/scoreboard")
-    response = requests.get(f"{league_url}/summary", params={"event": event_id}, timeout=2)
+    url = ESPN_SCOREBOARD_URLS[sport].removesuffix("/scoreboard") + "/summary"
+    response = requests.get(url, params={"event": event_id}, timeout=2)
     response.raise_for_status()
     return response.json()
 
@@ -64,8 +37,9 @@ def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> di
     if not isinstance(boxscore, dict):
         boxscore = {}
     state = _summary_status(payload).get("state")
+    plays, drives = play_log(payload, sport)
     return {
-        "plays": _recent_plays(payload, sport),
+        "plays": plays, "play_drives": drives,
         "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id, sport)},
         "win_probability": latest_win_probability(payload) if state in ("in", None) else None,
     }
@@ -261,9 +235,11 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
                 game["pregame_odds"] = details["pregame_odds"]
         except (requests.RequestException, TypeError, ValueError, AttributeError) as exc:
             logger.debug("Pregame details unavailable for %s %s (%s)", sport, event_id, type(exc).__name__)
-    elif sport == "mlb" and state == "in":
-        response["win_probability"] = (get_mlb_game_summary(event_id, ttl=4) or {}).get("win_probability")
-    elif sport != "mlb" and state in ("in", "post"):
+    elif sport == "mlb" and state in ("in", "post"):
+        details = get_mlb_game_summary(event_id, ttl=4 if state == "in" else 300) or {}
+        response["plays"] = details.get("plays")
+        response["win_probability"] = details.get("win_probability") if state == "in" else None
+    elif state in ("in", "post"):
         side_by_id = {game[f"{side}_team_id"]: side for side in ("away", "home") if game[f"{side}_team_id"]}
         try:
             summary = get_game_summary(sport, event_id, state, side_by_id)

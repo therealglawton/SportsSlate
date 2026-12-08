@@ -6,6 +6,7 @@ import requests
 from fastapi import HTTPException
 
 from services.espn_analytics import latest_win_probability, matchup_predictor
+from services.play_by_play import play_log
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 from utils.dates import today_yyyymmdd_eastern
@@ -400,6 +401,7 @@ def _fetch_summary_for_event(event_id: str, timeout: int = 12) -> Optional[Dict[
         )
         predictor = matchup_predictor(j) if pregame else None
         probability = latest_win_probability(j) if status_type.get("state") == "in" else None
+        plays, _ = play_log(j, "mlb") if not pregame else ([], {})
 
         # ESPN occasionally omits situation.pitcher mid-inning; infer from active pitching boxscore.
         if found_live is not None and not (found_live.get("pitcher") or {}).get("name"):
@@ -410,7 +412,7 @@ def _fetch_summary_for_event(event_id: str, timeout: int = 12) -> Optional[Dict[
                 found_live["pitcher"] = inferred_pitcher
 
         if (found_probables.get("home") or found_probables.get("away") or _has_live_essentials(found_live)
-                or found_decisions or odds or predictor or probability):
+                or found_decisions or odds or predictor or probability or plays):
             return {
                 "probables": found_probables,
                 "live": found_live,
@@ -418,6 +420,7 @@ def _fetch_summary_for_event(event_id: str, timeout: int = 12) -> Optional[Dict[
                 "pregame_odds": odds,
                 "matchup_predictor": predictor,
                 "win_probability": probability,
+                "plays": plays,
             }
     except Exception:
         return None

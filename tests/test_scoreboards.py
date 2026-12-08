@@ -7,6 +7,7 @@ from unittest.mock import Mock, call, patch
 from fastapi import HTTPException
 
 from services import build, espn, espn_analytics, game_details, mlb_espn, nfl_weeks, pga_espn, slate, torvik
+from services.play_by_play import play_log
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -525,7 +526,7 @@ class GameDetailsTests(unittest.TestCase):
         self.assertIsNone(result["box_score"])
         self.assertTrue(result["snapshot"]["stale"])
 
-    def test_recent_plays_are_newest_first_for_both_feeds(self):
+    def test_play_log_is_newest_first_for_both_feeds(self):
         first = {"id": "1", "text": "Gain of seven", "period": {"number": 2}, "clock": {"displayValue": "5:02"}}
         second = {"id": "2", "text": "Touchdown", "period": {"number": 2}, "scoringPlay": True}
         end = {"text": "End of Game"}
@@ -534,9 +535,37 @@ class GameDetailsTests(unittest.TestCase):
             ("cbb", {"plays": [first, first, second, end]}),
         ):
             with self.subTest(sport=sport):
-                plays = game_details._recent_plays(payload, sport)
+                plays, _ = play_log(payload, sport)
                 self.assertEqual([play["text"] for play in plays], ["Touchdown", "Gain of seven"])
                 self.assertTrue(plays[0]["scoring"])
+
+    def test_football_log_keeps_full_drive_and_pre_snap_context(self):
+        plays = [
+            {"id": str(number), "text": f"({number}:05) Rush", "period": {"number": 4},
+             "clock": {"displayValue": f"{number}:01"},
+             "start": {"down": 2, "distance": 6}, "end": {"shortDownDistanceText": "3rd & 1"}}
+            for number in reversed(range(1, 9))
+        ]
+        payload = {"drives": {"previous": [{
+            "id": "abc", "team": {"shortDisplayName": "Wake Forest"}, "plays": plays,
+            "offensivePlays": 8, "timeElapsed": {"displayValue": "7:04"}, "displayResult": "Touchdown",
+        }]}, "scoringPlays": [{"id": "1"}]}
+        log, drives = play_log(payload, "cfb")
+        self.assertEqual(len(log), 8)
+        self.assertEqual(log[0], {
+            "text": "Rush", "period": 4, "clock": "1:01", "snap_clock": "1:05",
+            "down_distance": "2nd & 6", "scoring": True, "play_type": None, "drive_id": "abc",
+        })
+        self.assertEqual(drives["abc"], {
+            "team": "Wake Forest", "plays": 8, "possession": "7:04", "result": "Touchdown",
+        })
+
+    def test_baseball_log_keeps_inning_half_and_scoring_plays(self):
+        log, _ = play_log({"plays": [
+            {"text": "Top of the 1st inning", "type": {"type": "start-inning"}},
+            {"text": "Home run", "period": {"number": 1, "type": "Top"}, "scoringPlay": True},
+        ]}, "mlb")
+        self.assertEqual(log, [{"text": "Home run", "period": 1, "inning_half": "Top", "clock": "", "scoring": True}])
 
     def test_scheduled_games_skip_the_play_feed(self):
         event = game("123", "pre")
@@ -576,6 +605,7 @@ class GameDetailsTests(unittest.TestCase):
         response.json.return_value = {
             "header": {"competitions": [competition]},
             "winprobability": [{"homeWinPercentage": 0.57}, {"homeWinPercentage": 0.7}],
+            "plays": [{"text": "Home run", "scoringPlay": True, "period": {"number": 2, "type": "Bottom"}}],
         }
         with (
             patch.object(mlb_espn, "snapshots", SnapshotCache()),
@@ -586,6 +616,7 @@ class GameDetailsTests(unittest.TestCase):
             result = game_details.get_game_details("mlb", "123", self.day)
         request.assert_called_once()
         self.assertEqual(result["win_probability"], {"home": 70, "away": 30, "tie": 0})
+        self.assertEqual(result["plays"][0]["inning_half"], "Bottom")
         self.assertIsNone(result["matchup_predictor"])
 
     def test_box_score_matches_team_ids_and_keeps_zero_values(self):

@@ -1,5 +1,5 @@
 const HOCKEY_SPORTS = new Set(["nhl", "mch"]);
-const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", ...HOCKEY_SPORTS, "wvb"]);
+const GAME_DETAILS_SPORTS = new Set(["nfl", "cfb", "cbb", "nba", "mlb", ...HOCKEY_SPORTS, "wvb"]);
 let activeGameDetails = null;
 
 function gameDetailsTitle(game) {
@@ -134,6 +134,12 @@ function wireGameDetails() {
       history.replaceState({ ...history.state, sportsSlateGameOrigin: original }, "", "/ui?" + gameReturnParams(selection));
       return;
     }
+    const filter = event.target.closest("[data-play-filter]");
+    if (filter) {
+      selection.playFilter = filter.dataset.playFilter;
+      renderGamePlayLog(selection);
+      return;
+    }
     const control = event.target.closest("[data-game-section], [data-game-stats-view]");
     if (!control) return;
     if (control.dataset.gameSection) selection.section = control.dataset.gameSection;
@@ -159,8 +165,7 @@ function restoreGameDetailsFocus(key) {
 
 function bindGameDetails(button, sport, date, game) {
   const eventId = String(game.event_id || "");
-  const supportsDetails = GAME_DETAILS_SPORTS.has(sport)
-    || (sport === "mlb" && (isGamePregame(game) || game.status_state === "in" || (state.sport === "favorites")));
+  const supportsDetails = GAME_DETAILS_SPORTS.has(sport);
   if (!supportsDetails || !date || !eventId) return false;
   const key = sport + ":" + eventId;
   button.dataset.gameDetailsKey = key;
@@ -193,7 +198,7 @@ function openScheduleGame(params) {
   const eventId = params.get("game") || "";
   const teamId = params.get("team") || "";
   const playerStatsSide = params.get("stats") || "";
-  if ((!GAME_DETAILS_SPORTS.has(sport) && sport !== "mlb")
+  if (!GAME_DETAILS_SPORTS.has(sport)
       || !/^\d{4}-\d{2}-\d{2}$/.test(date)
       || !/^[0-9]{1,20}$/.test(eventId)
       || (teamId && !/^[0-9]{1,20}$/.test(teamId))
@@ -243,7 +248,10 @@ async function refreshGameDetails(force = false) {
         ? keepFootballSituation(data.game, selection.game) : data.game;
       selection.receivedDetails = true;
     }
-    if (Array.isArray(data.plays)) selection.plays = data.plays;
+    if (Array.isArray(data.plays)) {
+      selection.plays = data.plays;
+      selection.playDrives = data.play_drives;
+    }
     if (data.box_score) selection.boxScore = data.box_score;
     const missingPredictor = isGamePregame(selection.game) && !data.matchup_predictor && selection.matchupPredictor;
     const missingProbability = selection.game.status_state === "in" && !data.win_probability && selection.winProbability;
@@ -659,11 +667,11 @@ function collegeHockeyCoverage(selection) {
 
 function renderGameDetailsPanels(selection) {
   const pregame = selection.sport !== "wvb" && isGamePregame(selection.game);
-  const showGameSections = Boolean(selection.game.status_state) && !pregame && selection.sport !== "mlb" && selection.sport !== "wvb";
+  const showGameSections = !pregame && ["in", "post"].includes(selection.game.status_state);
   const limited = selection.sport === "mch" && selection.receivedReply;
   const coverage = limited ? collegeHockeyCoverage(selection) : { plays: true, stats: true };
-  const showPlays = showGameSections && coverage.plays;
-  const showStatsTab = showGameSections && coverage.stats;
+  const showPlays = showGameSections && coverage.plays && (selection.sport !== "wvb" || Boolean(selection.plays?.length));
+  const showStatsTab = showGameSections && coverage.stats && !["mlb", "wvb"].includes(selection.sport);
   const showStats = showStatsTab && (selection.section === "stats" || !showPlays);
   const hasTorvik = selection.sport === "cbb" && selection.game.status_state === "in";
   const showTorvik = hasTorvik && selection.section === "torvik";
@@ -757,21 +765,91 @@ function renderGameDetails(selection, status) {
   }
   renderGamePregame(selection);
 
+  renderGamePlayLog(selection);
+  renderGameDetailsPanels(selection);
+}
+
+function renderGamePlayLog(selection) {
+  const { sport, game } = selection;
+  const football = sport === "nfl" || sport === "cfb";
   const lastPlay = game.football_live?.last_play;
   const plays = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
   $("gameDetailsPlays").hidden = !plays.length;
   $("gameDetailsNoPlays").hidden = plays.length > 0 || game.status_state === "pre" || !selection.receivedReply;
+  const scoring = selection.playFilter === "scoring";
   const list = $("gameDetailsPlayList");
-  list.replaceChildren();
-  for (const play of plays) {
-    const item = document.createElement("li");
-    const time = document.createElement("span");
-    time.className = "muted";
-    time.textContent = [gamePeriodLabel(sport, play.period, game.status_detail), play.clock].filter(Boolean).join(" · ");
-    const description = document.createElement(play.scoring ? "strong" : "span");
-    description.textContent = play.text;
-    item.append(time, description);
-    list.appendChild(item);
+  const key = JSON.stringify([scoring, plays, selection.playDrives, game.status_detail]);
+  if (selection.playLogKey === key) return;
+  const openDrives = selection.openDrives ||= new Set();
+  const focusedDrive = selection.playLogKey ? document.activeElement?.closest("details[data-drive]")?.dataset.drive : null;
+  if (selection.playLogKey) {
+    for (const drive of list.querySelectorAll("details[data-drive]")) {
+      if (drive.open) openDrives.add(drive.dataset.drive);
+      else openDrives.delete(drive.dataset.drive);
+    }
   }
-  renderGameDetailsPanels(selection);
+  selection.playLogKey = key;
+  for (const button of $("gameDetailsPlays").querySelectorAll("[data-play-filter]")) {
+    button.setAttribute("aria-pressed", String((button.dataset.playFilter === "scoring") === scoring));
+  }
+  const groups = new Map();
+  for (const play of plays) {
+    if (scoring && !play.scoring) continue;
+    const groupKey = play.drive_id || "period-" + play.period;
+    if (!groups.has(groupKey)) groups.set(groupKey, []);
+    groups.get(groupKey).push(play);
+  }
+  const content = document.createDocumentFragment();
+  let focus;
+  for (const [groupKey, entries] of groups) {
+    const drive = selection.playDrives?.[groupKey];
+    const group = document.createElement(drive ? "details" : "section");
+    group.className = "game-details-play-group";
+    const heading = document.createElement(drive ? "summary" : "h4");
+    const period = entries[0].period;
+    const periodLabel = gamePeriodLabel(sport, period, game.status_detail);
+    if (drive) {
+      group.dataset.drive = groupKey;
+      group.open = openDrives.has(groupKey);
+      const title = document.createElement("strong");
+      title.textContent = [drive.team || "Drive", drive.result].filter(Boolean).join(" · ");
+      const stats = document.createElement("span");
+      stats.className = "muted";
+      stats.textContent = [
+        drive.plays != null ? drive.plays + (drive.plays === 1 ? " play" : " plays") : "",
+        drive.possession ? drive.possession + " possession" : "",
+      ].filter(Boolean).join(" · ");
+      heading.append(title, stats);
+      if (focusedDrive === groupKey) focus = heading;
+    } else {
+      heading.textContent = (sport === "mlb" && periodLabel ? "Inning " + periodLabel : periodLabel) || "Game";
+    }
+    const rows = document.createElement("ol");
+    for (const play of entries) {
+      const item = document.createElement("li");
+      const time = document.createElement("span");
+      time.className = "muted";
+      time.textContent = [
+        football ? gamePeriodLabel(sport, play.period, game.status_detail) : play.inning_half,
+        play.snap_clock || play.clock,
+        football ? play.down_distance || play.play_type : "",
+      ].filter(Boolean).join(" · ");
+      if (football && !play.snap_clock && play.clock) time.title = "ESPN recorded game clock";
+      const description = document.createElement(play.scoring ? "strong" : "span");
+      description.textContent = play.text;
+      if (time.textContent) item.append(time);
+      item.append(description);
+      rows.appendChild(item);
+    }
+    group.append(heading, rows);
+    content.appendChild(group);
+  }
+  if (scoring && !groups.size) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No scoring plays yet.";
+    content.appendChild(empty);
+  }
+  list.replaceChildren(content);
+  focus?.focus({ preventScroll: true });
 }
