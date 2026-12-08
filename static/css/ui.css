@@ -1303,6 +1303,26 @@ a.game-details-team-identity:focus-visible {
   font-size: 12px;
 }
 
+.game-details-body:has(#gameDetailsStatsPanel:not([hidden]) #gameDetailsTeamPanel:not([hidden])) {
+  padding-top: 0;
+}
+
+.game-details-team-stats {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.game-details-team-stats thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8fafc;
+}
+
+.game-details-team-stats thead th {
+  position: static;
+}
+
 .game-details-team-stats th, .game-details-team-stats td {
   text-align: center;
 }
@@ -1361,8 +1381,19 @@ a.game-details-team-identity:focus-visible {
 
 .game-details-plays li .muted { font-size: 12px; }
 
+.game-details-play-score {
+  justify-self: start;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .game-details-play-filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
 }

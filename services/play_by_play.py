@@ -52,7 +52,7 @@ def play_log(payload: dict, sport: str) -> tuple[list[dict], dict]:
 
     plays = []
     seen = set()
-    scoring_ids = {play["id"] for play in payload.get("scoringPlays") or [] if play.get("id")}
+    scoring_plays = {str(play["id"]): play for play in payload.get("scoringPlays") or [] if play.get("id")}
     for play, drive_id in reversed(entries):
         text = str(play.get("text") or play.get("shortText") or "").strip()
         lower = text.lower()
@@ -62,13 +62,25 @@ def play_log(payload: dict, sport: str) -> tuple[list[dict], dict]:
             continue
         period = play.get("period") or {}
         clock = (play.get("clock") or {}).get("displayValue") or ""
-        play_id = play.get("id")
+        play_id = str(play.get("id") or "")
         key = play_id or (drive_id, period.get("number"), clock, text)
         if key in seen:
             continue
         seen.add(key)
+        scoring_play = scoring_plays.get(play_id, {})
         item = {"text": text, "period": period.get("number"), "clock": clock,
-                "scoring": bool(play.get("scoringPlay") or play_id in scoring_ids)}
+                "scoring": bool(play.get("scoringPlay") or scoring_play)}
+        # A shootout attempt can score without changing the game score.
+        if item["scoring"] and period.get("displayValue") not in {"SO", "Shootout"}:
+            score = {}
+            for side in ("away", "home"):
+                field = side + "Score"
+                for value in (play.get(field), scoring_play.get(field)):
+                    if re.fullmatch(r"[0-9]+", str(value)):
+                        score[side] = int(value)
+                        break
+            if len(score) == 2:
+                item["score_after"] = score
         if football:
             item.update(_football_play_context(play, text), drive_id=drive_id)
         if sport == "mlb":

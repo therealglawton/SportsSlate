@@ -769,6 +769,18 @@ function renderGameDetails(selection, status) {
   renderGameDetailsPanels(selection);
 }
 
+function gamePlayFilters(sport, plays, statusDetail) {
+  if (sport === "mlb") return [["all", "All plays"], ["scoring", "Scoring plays"]];
+  const periods = [...new Set(plays.map(play => play.period))]
+    .filter(period => Number.isInteger(period) && period > 0).sort((a, b) => a - b);
+  const filters = periods.map(period => [String(period), gamePeriodLabel(sport, period, statusDetail)]);
+  if (!filters.length || plays.some(play => !Number.isInteger(play.period) || play.period < 1)) {
+    filters.unshift(["unassigned", "Game plays"]);
+  }
+  filters.push(["scoring", "Scoring plays"]);
+  return filters;
+}
+
 function renderGamePlayLog(selection) {
   const { sport, game } = selection;
   const football = sport === "nfl" || sport === "cfb";
@@ -776,9 +788,14 @@ function renderGamePlayLog(selection) {
   const plays = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
   $("gameDetailsPlays").hidden = !plays.length;
   $("gameDetailsNoPlays").hidden = plays.length > 0 || game.status_state === "pre" || !selection.receivedReply;
-  const scoring = selection.playFilter === "scoring";
+  const filters = gamePlayFilters(sport, plays, game.status_detail);
+  const defaultFilter = sport === "mlb" ? "all" : filters.at(-2)[0];
+  const filter = filters.some(([value]) => value === selection.playFilter) ? selection.playFilter : defaultFilter;
+  const scoring = filter === "scoring";
   const list = $("gameDetailsPlayList");
-  const key = JSON.stringify([scoring, plays, selection.playDrives, game.status_detail]);
+  const away = game.away_abbr || game.away || "Away";
+  const home = game.home_abbr || game.home || "Home";
+  const key = JSON.stringify([filter, plays, selection.playDrives, game.status_detail, away, home]);
   if (selection.playLogKey === key) return;
   const openDrives = selection.openDrives ||= new Set();
   const focusedDrive = selection.playLogKey ? document.activeElement?.closest("details[data-drive]")?.dataset.drive : null;
@@ -789,12 +806,28 @@ function renderGamePlayLog(selection) {
     }
   }
   selection.playLogKey = key;
-  for (const button of $("gameDetailsPlays").querySelectorAll("[data-play-filter]")) {
-    button.setAttribute("aria-pressed", String((button.dataset.playFilter === "scoring") === scoring));
+  const controls = $("gameDetailsPlayFilters");
+  const filtersKey = JSON.stringify(filters);
+  if (controls.dataset.filters !== filtersKey) {
+    const focusedFilter = document.activeElement?.dataset.playFilter;
+    controls.replaceChildren(...filters.map(([value, label]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.playFilter = value;
+      button.textContent = label;
+      return button;
+    }));
+    controls.dataset.filters = filtersKey;
+    [...controls.children].find(button => button.dataset.playFilter === focusedFilter)?.focus({ preventScroll: true });
+  }
+  for (const button of controls.children) {
+    button.setAttribute("aria-pressed", String(button.dataset.playFilter === filter));
   }
   const groups = new Map();
   for (const play of plays) {
     if (scoring && !play.scoring) continue;
+    const periodFilter = Number.isInteger(play.period) && play.period > 0 ? String(play.period) : "unassigned";
+    if (!scoring && filter !== "all" && filter !== periodFilter) continue;
     const groupKey = play.drive_id || "period-" + play.period;
     if (!groups.has(groupKey)) groups.set(groupKey, []);
     groups.get(groupKey).push(play);
@@ -839,9 +872,16 @@ function renderGamePlayLog(selection) {
       description.textContent = play.text;
       if (time.textContent) item.append(time);
       item.append(description);
+      if (play.score_after) {
+        const score = document.createElement("span");
+        score.className = "game-details-play-score";
+        score.textContent = `${away} ${play.score_after.away} · ${home} ${play.score_after.home}`;
+        item.append(score);
+      }
       rows.appendChild(item);
     }
-    group.append(heading, rows);
+    if (drive || scoring || filter === "all") group.append(heading);
+    group.append(rows);
     content.appendChild(group);
   }
   if (scoring && !groups.size) {

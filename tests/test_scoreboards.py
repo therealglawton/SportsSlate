@@ -549,12 +549,13 @@ class GameDetailsTests(unittest.TestCase):
         payload = {"drives": {"previous": [{
             "id": "abc", "team": {"shortDisplayName": "Wake Forest"}, "plays": plays,
             "offensivePlays": 8, "timeElapsed": {"displayValue": "7:04"}, "displayResult": "Touchdown",
-        }]}, "scoringPlays": [{"id": "1"}]}
+        }]}, "scoringPlays": [{"id": "1", "awayScore": 0, "homeScore": 7}]}
         log, drives = play_log(payload, "cfb")
         self.assertEqual(len(log), 8)
         self.assertEqual(log[0], {
             "text": "Rush", "period": 4, "clock": "1:01", "snap_clock": "1:05",
             "down_distance": "2nd & 6", "scoring": True, "play_type": None, "drive_id": "abc",
+            "score_after": {"away": 0, "home": 7},
         })
         self.assertEqual(drives["abc"], {
             "team": "Wake Forest", "plays": 8, "possession": "7:04", "result": "Touchdown",
@@ -563,9 +564,11 @@ class GameDetailsTests(unittest.TestCase):
     def test_baseball_log_keeps_inning_half_and_scoring_plays(self):
         log, _ = play_log({"plays": [
             {"text": "Top of the 1st inning", "type": {"type": "start-inning"}},
-            {"text": "Home run", "period": {"number": 1, "type": "Top"}, "scoringPlay": True},
+            {"text": "Home run", "period": {"number": 1, "type": "Top"}, "scoringPlay": True,
+             "awayScore": 2, "homeScore": 0},
         ]}, "mlb")
-        self.assertEqual(log, [{"text": "Home run", "period": 1, "inning_half": "Top", "clock": "", "scoring": True}])
+        self.assertEqual(log, [{"text": "Home run", "period": 1, "inning_half": "Top", "clock": "", "scoring": True,
+                                "score_after": {"away": 2, "home": 0}}])
 
     def test_scheduled_games_skip_the_play_feed(self):
         event = game("123", "pre")
