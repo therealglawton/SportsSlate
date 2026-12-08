@@ -1451,6 +1451,14 @@ function demoLiveMlbGame() {
   };
 }
 
+function shouldShowDemoLiveGames() {
+  try {
+    return new URLSearchParams(window.location.search).get("demoLive") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function shouldShowDemoLiveCard() {
   try {
     const q = new URLSearchParams(window.location.search);
@@ -2632,6 +2640,8 @@ async function loadGames(yyyymmdd = null, silent = false) {
   if (sport === "live") {
     const query = new URLSearchParams({ date: today });
     if (state.liveMajorOnly) query.set("major_only", "true");
+    // Temporary: ?demoLive=1 shows fictional games for testing Live Now. Only this page sees them.
+    if (shouldShowDemoLiveGames()) query.set("demo", "true");
     for (const selected of state.visibleSports) query.append("sport", selected);
     url = "/api/live?" + query.toString();
     timeout = 20000;
