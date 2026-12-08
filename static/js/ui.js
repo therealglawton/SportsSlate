@@ -2324,23 +2324,30 @@ function buildLivePgaLeaders(leaders) {
 
 let previousFootballSlate = new Map();
 
-function captureLiveSlateScroll() {
+// Live Now cards carry data-live-game; sport tab cards carry their details button's key.
+const SCOREBOARD_CARD_ANCHORS = "[data-live-game], [data-game-details-key]";
+const scoreboardCardKey = (card) => card.dataset.liveGame || card.dataset.gameDetailsKey;
+
+// A silent refresh rebuilds the cards, which lets iOS Safari snap the page back to the top.
+// Remember where the reader was so the same games stay in view after new scores arrive.
+function captureScoreboardScroll() {
   const board = $("cardBoard");
   if (!board || !window.scrollY || board.getBoundingClientRect().top > 0) return null;
   const anchors = new Map();
   const order = new Map();
-  for (const [index, card] of [...board.querySelectorAll("[data-live-game]")].entries()) {
-    order.set(card.dataset.liveGame, index);
+  for (const [index, card] of [...board.querySelectorAll(SCOREBOARD_CARD_ANCHORS)].entries()) {
+    const key = scoreboardCardKey(card);
+    if (!order.has(key)) order.set(key, index);
     const rect = card.getBoundingClientRect();
-    if (rect.bottom > 0 && rect.top < window.innerHeight) anchors.set(card.dataset.liveGame, rect.top);
+    if (!anchors.has(key) && rect.bottom > 0 && rect.top < window.innerHeight) anchors.set(key, rect.top);
   }
   return { y: window.scrollY, anchors, order };
 }
 
-function restoreLiveSlateScroll(position) {
+function restoreScoreboardScroll(position) {
   if (!position) return;
-  const cards = new Map([...$("cardBoard").querySelectorAll("[data-live-game]")]
-    .map(card => [card.dataset.liveGame, card]));
+  const cards = new Map([...$("cardBoard").querySelectorAll(SCOREBOARD_CARD_ANCHORS)].reverse()
+    .map(card => [scoreboardCardKey(card), card]));
   let y = position.y;
   for (const [key, top] of position.anchors) {
     const card = cards.get(key);
@@ -2601,12 +2608,12 @@ async function loadGames(yyyymmdd = null, silent = false) {
   try {
     const data = isFavorites && !requestedFavorites.length ? {} : await fetchScoreData(url, timeout, requestOptions);
     if (request !== state.latestRequest) return;
-    const scrollPosition = silent && sport === "live" && state.hasData ? captureLiveSlateScroll() : null;
+    const scrollPosition = silent && sport !== "pga" && state.hasData ? captureScoreboardScroll() : null;
     clearError();
 
     if (data.snapshot?.stale && state.hasData) {
       setScoreStatus("Scores may be out of date. Showing the last available scores.");
-      restoreLiveSlateScroll(scrollPosition);
+      restoreScoreboardScroll(scrollPosition);
       return;
     }
 
@@ -2655,7 +2662,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     if (sport === "live" || isFavorites) status.push(slateStatus(data));
     if (sport === "cbb" && data.warning) status.push(data.warning);
     setScoreStatus(status.filter(Boolean).join(" "));
-    restoreLiveSlateScroll(scrollPosition);
+    restoreScoreboardScroll(scrollPosition);
     state.hasData = true;
     setPollingMode(pollMode);
   } catch (error) {
