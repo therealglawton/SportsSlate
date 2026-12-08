@@ -2324,6 +2324,33 @@ function buildLivePgaLeaders(leaders) {
 
 let previousFootballSlate = new Map();
 
+// Scores refresh every few seconds, but Live Now reorders its games at most once a minute so
+// the list doesn't keep shuffling. A game that reaches overtime or a close finish (the server
+// marks it urgent) reorders the list right away so it can move up.
+const LIVE_REORDER_MS = 60000;
+let liveSlateReorder = { at: 0, urgent: new Set() };
+
+function urgentLiveGames(data) {
+  return new Set((data.live || []).filter(game => game.urgent).map(game => game.sport + ":" + game.id));
+}
+
+function heldLiveSlateOrder(data, scrollOrder) {
+  const urgent = urgentLiveGames(data);
+  const newlyUrgent = [...urgent].some(key => !liveSlateReorder.urgent.has(key));
+  liveSlateReorder.urgent = urgent;
+  // While the reader is scrolled down, keep the order they're reading in.
+  if (scrollOrder) return scrollOrder;
+  if (newlyUrgent || Date.now() - liveSlateReorder.at >= LIVE_REORDER_MS) {
+    liveSlateReorder.at = Date.now();
+    return null;
+  }
+  const order = new Map();
+  for (const card of $("cardBoard")?.querySelectorAll("[data-live-game]") || []) {
+    if (!order.has(card.dataset.liveGame)) order.set(card.dataset.liveGame, order.size);
+  }
+  return order;
+}
+
 // Live Now cards carry data-live-game; sport tab cards carry their details button's key.
 const SCOREBOARD_CARD_ANCHORS = "[data-live-game], [data-game-details-key]";
 const scoreboardCardKey = (card) => card.dataset.liveGame || card.dataset.gameDetailsKey;
@@ -2714,7 +2741,8 @@ async function loadGames(yyyymmdd = null, silent = false) {
     document.documentElement.classList.toggle("future", isSportSchedule && sport !== "mlb" && data.mode === "future");
     let pollMode = idleMode;
     if (sport === "live") {
-      renderLiveSlate(data, scrollPosition?.order);
+      renderLiveSlate(data, silent && state.hasData ? heldLiveSlateOrder(data, scrollPosition?.order) : null);
+      if (!silent || !state.hasData) liveSlateReorder = { at: Date.now(), urgent: urgentLiveGames(data) };
       if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
     } else if (isFavorites) {

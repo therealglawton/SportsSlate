@@ -915,6 +915,53 @@ class LiveSlateTests(unittest.TestCase):
             slate._refresh_probability(key, card)
             self.assertEqual(slate._rank_probabilities([card]), {key: probability})
 
+    def test_live_rank_keeps_last_probability_when_a_refresh_fails(self):
+        card = {"sport": "nba", "id": "123"}
+        key = ("nba", "123")
+        probability = {"home": 51, "away": 49}
+        with (
+            patch.object(slate, "probability_cache", {}),
+            patch.object(slate, "probability_pending", set()),
+            patch.object(slate.probability_pool, "submit"),
+            patch.object(slate, "monotonic", side_effect=[0, 0, 10, 10, 20, 400, 400]),
+            patch.object(slate, "_live_probability", side_effect=[probability, None]),
+        ):
+            slate._rank_probabilities([card])
+            slate._refresh_probability(key, card)
+            slate._rank_probabilities([card])
+            slate._refresh_probability(key, card)
+            self.assertEqual(slate._rank_probabilities([card]), {key: probability})
+            # Too old to rank on once the probability has not refreshed for five minutes.
+            self.assertEqual(slate._rank_probabilities([card]), {})
+
+    def test_live_sort_groups_games_so_small_probability_swings_do_not_reorder(self):
+        def card(event_id, start):
+            return {"id": event_id, "sport": "nba", "period": 3, "clock": 300,
+                    "home_score": 60, "away_score": 58, "start": start}
+
+        cards = [card("early", "2025-11-15T19:00:00Z"), card("late", "2025-11-15T19:30:00Z"),
+                 card("blowout", "2025-11-15T18:00:00Z")]
+        for late_gap in (4, 16):
+            probabilities = {
+                ("nba", "early"): {"home": 59, "away": 41},
+                ("nba", "late"): {"home": 50 + late_gap / 2, "away": 50 - late_gap / 2},
+                ("nba", "blowout"): {"home": 90, "away": 10},
+            }
+            with patch.object(slate, "_rank_probabilities", return_value=probabilities):
+                ranked = slate._sort_live([dict(entry) for entry in cards])
+            self.assertEqual([entry["id"] for entry in ranked], ["early", "late", "blowout"])
+
+    def test_live_sort_marks_overtime_and_close_finishes_urgent(self):
+        cards = [
+            {"id": "overtime", "sport": "nba", "period": 5, "clock": 180, "home_score": 0, "away_score": 0},
+            {"id": "close", "sport": "nhl", "period": 3, "clock": 60, "home_score": 1, "away_score": 0},
+            {"id": "normal", "sport": "nba", "period": 2, "clock": 60, "home_score": 0, "away_score": 0},
+        ]
+        with patch.object(slate, "_rank_probabilities", return_value={}):
+            ranked = slate._sort_live(cards)
+        self.assertEqual({entry["id"]: entry["urgent"] for entry in ranked},
+                         {"overtime": True, "close": True, "normal": False})
+
     def test_live_sort_prioritizes_overtime_and_close_games_in_final_two_minutes(self):
         def card(event_id, sport, period, clock, margin):
             return {

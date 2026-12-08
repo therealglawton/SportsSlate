@@ -23,6 +23,13 @@ LOOKAHEAD_DAYS = 7
 LATE_PERIOD = {"nfl": 3, "cfb": 3, "cbb": 2, "nba": 3, "nhl": 3, "mch": 3, "mlb": 6}
 REGULATION_PERIODS = {"nfl": 4, "cfb": 4, "cbb": 2, "nba": 4, "nhl": 3, "mch": 3}
 CLOSE_MARGIN = {"nfl": 8, "cfb": 8, "cbb": 3, "nba": 3, "nhl": 1, "mch": 1}
+# Live Now ranks games in broad groups so small swings don't reshuffle the list.
+# Win probability gap (home minus away, in points): toss-up within 40-60, competitive within 25-75.
+TOSS_UP_PROBABILITY_GAP = 20
+COMPETITIVE_PROBABILITY_GAP = 50
+# Without a probability, the score margin decides the group.
+TOSS_UP_MARGIN = {**CLOSE_MARGIN, "mlb": 1}
+COMPETITIVE_MARGIN = {"nfl": 16, "cfb": 16, "cbb": 10, "nba": 10, "nhl": 2, "mch": 2, "mlb": 3}
 # ESPN uses different conference IDs for basketball and football.
 MAJOR_CONFERENCES = {
     "cbb": {"2", "4", "7", "8", "23"},  # ACC, Big East, Big Ten, Big 12, SEC
@@ -37,7 +44,9 @@ probability_lock = Lock()
 probability_cache = {}
 probability_pending = set()
 PROBABILITY_REFRESH_SECONDS = 6
-PROBABILITY_MAX_AGE_SECONDS = 18
+# A failed or slow refresh keeps the last probability for this long, so the game doesn't
+# drop down the list and jump back when the next refresh succeeds.
+PROBABILITY_MAX_AGE_SECONDS = 300
 PROBABILITY_MAX_PENDING = 24
 
 
@@ -190,7 +199,13 @@ def _refresh_probability(key: tuple, card: dict) -> None:
         probability = _live_probability(card)
     finally:
         with probability_lock:
-            probability_cache[key] = (monotonic(), probability)
+            now = monotonic()
+            # Cache entries are (last checked, probability, when that probability was fetched).
+            _, previous, previous_at = probability_cache.get(key, (None, None, None))
+            if probability is None and previous is not None:
+                probability_cache[key] = (now, previous, previous_at)
+            else:
+                probability_cache[key] = (now, probability, now)
             probability_pending.remove(key)
 
 
@@ -198,8 +213,8 @@ def _rank_probabilities(cards: list[dict]) -> dict:
     now = monotonic()
     probabilities = {}
     with probability_lock:
-        for key, (updated, _) in list(probability_cache.items()):
-            if now - updated >= PROBABILITY_MAX_AGE_SECONDS:
+        for key, (checked, _, _) in list(probability_cache.items()):
+            if now - checked >= PROBABILITY_MAX_AGE_SECONDS:
                 del probability_cache[key]
 
         refresh = {}
@@ -207,10 +222,10 @@ def _rank_probabilities(cards: list[dict]) -> dict:
             key = (card["sport"], card["id"])
             cached = probability_cache.get(key)
             if cached is not None:
-                updated, probability = cached
-                if probability is not None:
+                checked, probability, fetched = cached
+                if probability is not None and now - fetched < PROBABILITY_MAX_AGE_SECONDS:
                     probabilities[key] = probability
-                if now - updated < PROBABILITY_REFRESH_SECONDS:
+                if now - checked < PROBABILITY_REFRESH_SECONDS:
                     continue
             if key not in probability_pending:
                 refresh[key] = (cached is not None, card)
@@ -253,12 +268,25 @@ def _sort_live(cards: list[dict]) -> list[dict]:
             probability_candidates.extend(card for card in candidates if card["sport"] != "mch")
     probabilities = _rank_probabilities(probability_candidates)
 
+    def closeness(card: dict, probability: dict | None) -> int:
+        """0 for a toss-up, 1 for competitive, 2 for lopsided."""
+        if probability:
+            gap = abs(probability["home"] - probability["away"])
+            return 0 if gap <= TOSS_UP_PROBABILITY_GAP else 1 if gap <= COMPETITIVE_PROBABILITY_GAP else 2
+        margin = score_margin(card)
+        sport = card["sport"]
+        return 0 if margin <= TOSS_UP_MARGIN.get(sport, 1) else 1 if margin <= COMPETITIVE_MARGIN.get(sport, 2) else 2
+
     def sort_key(card: dict) -> tuple:
         probability = probabilities.get((card["sport"], card["id"]))
-        distance = abs(probability["home"] - probability["away"]) if probability else score_margin(card)
         start = _start_time(card.get("start")) or datetime.max.replace(tzinfo=timezone.utc)
-        return phase(card), probability is None, distance, start, card["sport"], str(card["id"])
+        # Within a group, games keep a fixed order by start time instead of trading places
+        # every time the win probability moves a point.
+        return phase(card), probability is None, closeness(card, probability), start, card["sport"], str(card["id"])
 
+    for card in cards:
+        # Overtime and close finishes may jump to the top of Live Now right away.
+        card["urgent"] = phase(card) <= 1
     return sorted(cards, key=sort_key)
 
 
