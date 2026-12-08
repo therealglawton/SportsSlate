@@ -314,7 +314,21 @@ def _upcoming_window(
         # These college feeds can truncate a month, so load them one day at a time.
         daily_sports = [sport for sport in sports if sport in ("cfb", "cbb")]
         other_sports = [sport for sport in sports if sport not in daily_sports]
-        for month in dict.fromkeys((start_date.strftime("%Y%m"), end_date.strftime("%Y%m"))):
+        months = list(dict.fromkeys((start_date.strftime("%Y%m"), end_date.strftime("%Y%m"))))
+        if limit is None:
+            # Favorites needs the whole window. Overlap date lookups and return them together.
+            dates = [selected_date + timedelta(days=offset) for offset in range(1, lookahead + 1)]
+            queries = [(daily_sports, day.strftime("%Y%m%d"), day) for day in dates if daily_sports]
+            queries.extend((other_sports, month, start_date) for month in months if other_sports)
+            with ThreadPoolExecutor(max_workers=4) as schedule_pool:
+                for cards, cached, missing in schedule_pool.map(lambda query: _load(*query), queries):
+                    upcoming.extend(scheduled(cards))
+                    stale.update(cached)
+                    unavailable.update(missing)
+            unique = {(card["sport"], card["id"]): card for card in upcoming}
+            return sorted(unique.values(), key=lambda card: _start_time(card["start"]))
+
+        for month in months:
             later, later_stale, later_unavailable = _load(other_sports, month, start_date)
             upcoming.extend(scheduled(later))
             stale.update(later_stale)
@@ -324,10 +338,9 @@ def _upcoming_window(
             if not daily_sports:
                 break
             day = selected_date + timedelta(days=offset)
-            if limit is not None:
-                earlier = {(card["sport"], card["id"]) for card in upcoming if card["date"] < day.isoformat()}
-                if len(earlier) >= limit:
-                    break
+            earlier = {(card["sport"], card["id"]) for card in upcoming if card["date"] < day.isoformat()}
+            if len(earlier) >= limit:
+                break
             later, later_stale, later_unavailable = _load(daily_sports, day.strftime("%Y%m%d"), day)
             upcoming.extend(scheduled(later))
             stale.update(later_stale)

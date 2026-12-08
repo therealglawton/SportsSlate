@@ -563,7 +563,6 @@ function setScoreStatus(message = "", loading = false) {
 
 function clearTableForFullLoad() {
   lastLiveSlate = null;
-  favoritesSlate = null;
   const tbl = $("tbl");
   const tbody = $("tbody");
   const board = $("cardBoard");
@@ -2328,7 +2327,6 @@ function buildLivePgaLeaders(leaders) {
 
 let previousFootballSlate = new Map();
 let lastLiveSlate = null;
-let favoritesSlate = null;
 
 // Scores refresh every few seconds, but Live Now reorders its games at most once a minute so
 // the list doesn't keep shuffling. A game that reaches overtime or a close finish (the server
@@ -2436,8 +2434,6 @@ function renderLiveSlate(data, order = null) {
       empty.textContent = favoriteState.loadFailed && !favoriteState.items ? "Use Manage favorites to retry."
         : !favoriteState.items ? "Loading favorites…"
         : !favoriteState.items.size ? "Search for teams and leagues in Manage favorites."
-        : data.checkingUpcoming ? "Checking upcoming games…"
-        : data.upcomingError ? "No recent games found. Upcoming games are temporarily unavailable."
         : data.unavailable_sports?.length ? "No favorites found in the scoreboards currently available."
         : "No recent results or games scheduled for your favorites in the next " + data.lookahead_days + " days.";
     } else {
@@ -2632,50 +2628,6 @@ function slateStatus(data) {
   return messages.join(" ");
 }
 
-function renderFavoritesSlate(slate) {
-  const { recent, later, nextScheduleAt, upcomingError, scoresStale } = slate;
-  const key = game => game.sport + ":" + game.id;
-  const shown = new Set([...(recent.live || []), ...(recent.upcoming || []), ...(recent.results || [])].map(key));
-  const newCards = cards => (cards || []).filter(game => !shown.has(key(game)));
-  const data = {
-    ...recent,
-    live: [...(recent.live || []), ...newCards(later?.live)],
-    upcoming: [...(recent.upcoming || []), ...newCards(later?.upcoming)]
-      .sort((a, b) => a.date.localeCompare(b.date) || Date.parse(a.start) - Date.parse(b.start)),
-    results: [...(recent.results || []), ...newCards(later?.results)]
-      .sort((a, b) => b.date.localeCompare(a.date) || (b.start || "").localeCompare(a.start || "")),
-    checkingUpcoming: !later && nextScheduleAt === 0,
-    upcomingError,
-    stale_sports: [...new Set([...(recent.stale_sports || []), ...(later?.stale_sports || [])])],
-    unavailable_sports: [...new Set([...(recent.unavailable_sports || []), ...(later?.unavailable_sports || [])])],
-  };
-  renderLiveSlate(data);
-  setScoreStatus([
-    scoresStale ? "Scores may be out of date. Showing the last available scores." : slateStatus(data),
-    upcomingError ? "Later games may be out of date or unavailable." : "",
-  ].filter(Boolean).join(" "));
-}
-
-async function refreshFavoritesSchedule(slate, requestOptions, timeout) {
-  if (slate.loadingSchedule || Date.now() < slate.nextScheduleAt) return;
-  slate.loadingSchedule = true;
-  try {
-    const later = await fetchScoreData("/api/favorites/scoreboard?window=later", timeout, requestOptions);
-    if (later.date !== slate.recent.date) return;
-    slate.later = later;
-    slate.upcomingError = false;
-  } catch {
-    slate.upcomingError = true;
-  } finally {
-    slate.loadingSchedule = false;
-  }
-  slate.nextScheduleAt = Date.now() + POLL_DELAYS.idle;
-  if (favoritesSlate !== slate || state.sport !== "favorites") return;
-  const scrollPosition = captureScoreboardScroll();
-  renderFavoritesSlate(slate);
-  restoreScoreboardScroll(scrollPosition);
-}
-
 async function loadGames(yyyymmdd = null, silent = false) {
   const sport = state.sport;
   if (sport === "live" && waitingForLivePreferences) {
@@ -2719,7 +2671,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     requestedFavorites = [...(favoriteState.items?.values() || [])]
       .sort((a, b) => favoriteKey(a).localeCompare(favoriteKey(b)))
       .map(({ sport, team_id, event_id, date }) => event_id ? { sport, event_id, date } : { sport, team_id });
-    url = "/api/favorites/scoreboard?window=recent";
+    url = "/api/favorites/scoreboard";
     timeout = 30000;
     requestOptions = {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -2787,13 +2739,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
       if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
     } else if (isFavorites) {
-      if (!favoritesSlate || favoritesSlate.recent.date !== data.date) {
-        const hasLaterGames = requestedFavorites.some(item => !item.event_id || item.date > data.date);
-        favoritesSlate = { recent: data, nextScheduleAt: hasLaterGames ? 0 : Infinity };
-      }
-      favoritesSlate.recent = data;
-      favoritesSlate.scoresStale = false;
-      renderFavoritesSlate(favoritesSlate);
+      renderLiveSlate(data);
       if (!requestedFavorites.length) pollMode = "off";
       else if (data.live?.some((game) => game.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
@@ -2828,17 +2774,15 @@ async function loadGames(yyyymmdd = null, silent = false) {
 
     const status = [];
     if (data.snapshot?.stale) status.push("Scores may be out of date. Showing the last available scores.");
-    if (sport === "live") status.push(slateStatus(data));
+    if (sport === "live" || isFavorites) status.push(slateStatus(data));
     if (sport === "cbb" && data.warning) status.push(data.warning);
-    if (!isFavorites) setScoreStatus(status.filter(Boolean).join(" "));
+    setScoreStatus(status.filter(Boolean).join(" "));
     restoreScoreboardScroll(scrollPosition);
     state.hasData = true;
     setPollingMode(pollMode);
-    if (isFavorites) void refreshFavoritesSchedule(favoritesSlate, requestOptions, timeout);
   } catch (error) {
     if (request !== state.latestRequest) return;
     if (state.hasData) {
-      if (isFavorites && favoritesSlate) favoritesSlate.scoresStale = true;
       setScoreStatus("Scores may be out of date. Showing the last available scores.");
     }
     else {
