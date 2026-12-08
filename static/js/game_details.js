@@ -795,16 +795,10 @@ function renderGamePlayLog(selection) {
   const list = $("gameDetailsPlayList");
   const away = game.away_abbr || game.away || "Away";
   const home = game.home_abbr || game.home || "Home";
-  const key = JSON.stringify([filter, plays, selection.playDrives, game.status_detail, away, home]);
+  const key = JSON.stringify([filter, plays, selection.playDrives, game.status_state, game.status_detail, away, home]);
   if (selection.playLogKey === key) return;
-  const openDrives = selection.openDrives ||= new Set();
+  const driveOverrides = selection.driveOverrides ||= new Map();
   const focusedDrive = selection.playLogKey ? document.activeElement?.closest("details[data-drive]")?.dataset.drive : null;
-  if (selection.playLogKey) {
-    for (const drive of list.querySelectorAll("details[data-drive]")) {
-      if (drive.open) openDrives.add(drive.dataset.drive);
-      else openDrives.delete(drive.dataset.drive);
-    }
-  }
   selection.playLogKey = key;
   const controls = $("gameDetailsPlayFilters");
   const filtersKey = JSON.stringify(filters);
@@ -843,7 +837,8 @@ function renderGamePlayLog(selection) {
     const periodLabel = gamePeriodLabel(sport, period, game.status_detail);
     if (drive) {
       group.dataset.drive = groupKey;
-      group.open = openDrives.has(groupKey);
+      group.open = driveOverrides.get(groupKey) ?? (game.status_state === "in" && drive.current === true);
+      heading.addEventListener("click", () => driveOverrides.set(groupKey, !group.open));
       const title = document.createElement("strong");
       title.textContent = [drive.team || "Drive", drive.result].filter(Boolean).join(" · ");
       const stats = document.createElement("span");

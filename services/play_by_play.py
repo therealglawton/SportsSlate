@@ -31,7 +31,8 @@ def play_log(payload: dict, sport: str) -> tuple[list[dict], dict]:
     play_drives = {}
     if football:
         drives = payload.get("drives") or {}
-        all_drives = [*(drives.get("previous") or []), drives.get("current") or {}]
+        current_drive = drives.get("current") or {}
+        all_drives = [*(drives.get("previous") or []), current_drive]
         entries = []
         for index, drive in enumerate(all_drives):
             if not drive.get("plays"):
@@ -44,6 +45,8 @@ def play_log(payload: dict, sport: str) -> tuple[list[dict], dict]:
                 "plays": drive.get("offensivePlays"),
                 "possession": (drive.get("timeElapsed") or {}).get("displayValue"),
             }
+            if drive is current_drive:
+                play_drives[drive_id]["current"] = True
             entries.extend((play, drive_id) for play in drive["plays"])
         if not entries:
             entries = [(play, None) for play in payload.get("plays") or []]
