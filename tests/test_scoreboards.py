@@ -314,6 +314,7 @@ class ScoreboardTests(unittest.TestCase):
         scoreboard.assert_called_once()
         torvik.assert_called_once()
         self.assertFalse(result["predictions_available"])
+        self.assertEqual(result["warning"], "Projections are temporarily unavailable.")
         self.assertEqual(result["games"][0]["home_score"], 7)
         self.assertFalse(result["games"][0]["kp_found"])
 
@@ -329,6 +330,7 @@ class ScoreboardTests(unittest.TestCase):
         scoreboard.assert_called_once()
         torvik.assert_called_once()
         self.assertTrue(result["predictions_available"])
+        self.assertNotIn("warning", result)
         self.assertEqual([row["kp_found"] for row in result["games"]], [True, False])
         self.assertEqual(result["games"][0]["kp_home_wp"], 58)
 

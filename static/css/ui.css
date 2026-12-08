@@ -314,6 +314,41 @@ body {
   display: none;
 }
 
+.score-status.is-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin: 0;
+  padding: 24px 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.score-status.is-loading::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 2px solid var(--border);
+  border-top-color: #2563eb;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .score-status.is-loading::before { animation: score-loading-spin 800ms linear infinite; }
+}
+
+@keyframes score-loading-spin {
+  to { transform: rotate(1turn); }
+}
+
+.score-status.is-loading ~ #pgaSection {
+  display: none !important;
+}
+
 /* Stable updated timer (prevents layout shift) */
 .updatedAgo{
   display: inline-block;

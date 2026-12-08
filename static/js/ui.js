@@ -553,10 +553,11 @@ function showError(text) {
   el.textContent = formatErrorMessage(text);
 }
 
-function setScoreStatus(message = "") {
+function setScoreStatus(message = "", loading = false) {
   const el = $("scoreStatus");
-  if (!el || el.textContent === message) return;
-  el.textContent = message;
+  if (!el) return;
+  if (el.textContent !== message) el.textContent = message;
+  el.classList.toggle("is-loading", loading);
   el.hidden = !message;
 }
 
@@ -2639,7 +2640,8 @@ async function loadGames(yyyymmdd = null, silent = false) {
       clearTableForFullLoad();
     }
     if ($("liveSlateHeading")) $("liveSlateHeading").hidden = true;
-    setScoreStatus($("preferencesStatus")?.hidden === false ? "" : "Loading your sports…");
+    const canLoadPreferences = $("preferencesStatus")?.hidden !== false;
+    setScoreStatus(canLoadPreferences ? "Loading your sports…" : "", canLoadPreferences);
     return;
   }
   const today = todayIsoLocal();
@@ -2700,9 +2702,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     state.hasData = false;
     state.predictionsAvailable = false;
     setPollingMode("off");
-    clearError();
     clearTableForFullLoad();
-    setScoreStatus("Loading scores…");
     if (sport === "live" && $("liveSlateHeading")) $("liveSlateHeading").hidden = true;
     if (sport === "pga") resetPgaLeaderboard();
     if (sport === "mlb") state.mlbGames = [];
@@ -2712,6 +2712,10 @@ async function loadGames(yyyymmdd = null, silent = false) {
     }
   }
 
+  if (!state.hasData) {
+    clearError();
+    setScoreStatus(sport === "pga" ? "Loading leaderboard…" : "Loading scores…", true);
+  }
   const request = ++state.latestRequest;
   state.loading = true;
   try {

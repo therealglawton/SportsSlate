@@ -463,15 +463,18 @@ test("live updates use one scoreboard request and failures preserve rendered sco
     (async () => {
       let renders = 0;
       let status = "";
+      let loading = false;
+      const loadingDuringRequests = [];
       const requests = [];
       state.sport = "nfl";
       todayIsoLocal = () => "2025-11-15";
       setPollingMode = () => {};
       clearTableForFullLoad = () => {};
-      setScoreStatus = (message) => { status = message; };
+      setScoreStatus = (message, isLoading = false) => { status = message; loading = isLoading; };
       applySortAndRender = () => { renders++; };
       fetchScoreData = async (url) => {
         requests.push(url);
+        loadingDuringRequests.push(loading);
         if (requests.length === 1) return { games: [{ home_score: 7, status_state: "in" }] };
         if (requests.length === 2) throw new Error("Feed unavailable");
         if (requests.length === 3) return { snapshot: { stale: true }, games: [{ home_score: 3 }] };
@@ -483,16 +486,17 @@ test("live updates use one scoreboard request and failures preserve rendered sco
       await loadGames(null, true);
       const stale = [state.games[0].home_score, renders, status];
       await loadGames(null, true);
-      return JSON.stringify({ requests, failure, stale, recovered: [state.games[0].home_score, renders, status] });
+      return JSON.stringify({ requests, failure, stale, recovered: [state.games[0].home_score, renders, status], loadingDuringRequests });
     })()
   `, context);
-  const { requests, failure, stale, recovered } = JSON.parse(result);
+  const { requests, failure, stale, recovered, loadingDuringRequests } = JSON.parse(result);
   assert.equal(requests.length, 4);
   assert.ok(requests.every((url) => url === "/api/nfl/scoreboard"));
   assert.deepEqual(failure.slice(0, 2), [7, 1]);
   assert.match(failure[2], /last available scores/);
   assert.deepEqual(stale, failure);
   assert.deepEqual(recovered, [10, 2, ""]);
+  assert.deepEqual(loadingDuringRequests, [true, false, false, false]);
 });
 
 test("a delayed scoreboard response cannot replace another sport", async () => {
