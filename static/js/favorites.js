@@ -14,7 +14,7 @@ const FAVORITE_LEAGUES = {
   nhl: ["NHL", "National Hockey League"],
   mch: ["Men’s college hockey", "MCH NCAA ice hockey"],
   pga: ["PGA Tour", "Golf"],
-  wvb: ["Women’s college volleyball", "WVB NCAA"],
+  wvb: ["Women’s College Volleyball", "WVB NCAA"],
 };
 
 function favoriteSearchWords(text) {
@@ -72,6 +72,15 @@ function favoriteKey(item) {
   return item.sport + ":" + item.team_id;
 }
 
+function isFavoriteLiveGame(game) {
+  const { sport, id, away_team_id, home_team_id } = game;
+  const items = favoriteState.items;
+  if (game.state !== "in" || !items?.size) return false;
+  return items.has(favoriteKey({ sport, event_id: id })) || [away_team_id, home_team_id].some(
+    team_id => team_id && items.has(favoriteKey({ sport, team_id })),
+  );
+}
+
 function setFavoriteStatus(message) {
   for (const id of ["favoriteManagerStatus", "gameDetailsFavoriteStatus"]) {
     const status = $(id);
@@ -96,6 +105,7 @@ function setFavoritesAccount(user) {
   renderSportTabs();
   renderFavoriteManager();
   if (activeGameDetails) renderGameFavoriteButtons(activeGameDetails);
+  refreshLiveSlateFavorites();
   if (user) loadAccountFavorites();
 }
 
@@ -117,6 +127,7 @@ async function loadAccountFavorites() {
   renderFavoriteManager();
   if (activeGameDetails) renderGameFavoriteButtons(activeGameDetails);
   if (state.sport === "favorites") loadGames();
+  else refreshLiveSlateFavorites();
 }
 
 function updateFavoriteButton(button, item, label, accessibleLabel = item.label || label) {
@@ -237,4 +248,5 @@ function applyAccountFavorite(updated) {
   }
   else favoriteState.items.delete(key);
   if (state.sport === "favorites") loadGames();
+  else if (updated.event_id || updated.team_id) refreshLiveSlateFavorites();
 }

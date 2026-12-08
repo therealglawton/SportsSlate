@@ -212,6 +212,30 @@ test("favorites league search matches league names, common abbreviations, and pa
   assert.deepEqual(JSON.parse(checks), [true, true, true, false]);
 });
 
+test("Live Now places saved games and favorite teams ahead of urgent games and held order", () => {
+  const context = loadUi();
+  const result = vm.runInContext(`
+    favoriteState.items = new Map(["nba:game:2", "nba:13", "nfl:"].map(key => [key, {}]));
+    const games = [
+      { sport: "nfl", id: "1", state: "in", urgent: true, away_team_id: "" },
+      { sport: "nba", id: "2", state: "in" },
+      { sport: "nba", id: "3", state: "in", home_team_id: "13" },
+      { sport: "nhl", id: "4", state: "in", away_team_id: "13" },
+      { sport: "nba", id: "5", state: "pre", away_team_id: "13" },
+      { sport: "nba", id: "6", state: "in", away_team_id: "13" },
+    ];
+    const heldOrder = new Map(["nfl:1", "nhl:4", "nba:5", "nba:6", "nba:3", "nba:2"]
+      .map((key, index) => [key, index]));
+    const rankedIds = (order) => {
+      const cards = [...games];
+      orderLiveSlateCards(cards, order, true);
+      return cards.map(game => game.id);
+    };
+    JSON.stringify([rankedIds(null), rankedIds(heldOrder)]);
+  `, context);
+  assert.deepEqual(JSON.parse(result), [["2", "3", "6", "1", "4", "5"], ["6", "3", "2", "1", "4", "5"]]);
+});
+
 test("reopening college football restores FBS while other views remain unfiltered", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`

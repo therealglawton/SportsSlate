@@ -30,7 +30,7 @@ const SPORT_TABS = {
   wvb: "tabWvb",
 };
 const ALL_SPORTS = Object.keys(SPORT_TABS);
-const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", mch: "Men’s College Hockey", pga: "PGA Tour", wvb: "Women’s volleyball" };
+const SPORT_LABELS = { mlb: "MLB", nfl: "NFL", cfb: "CFB", cbb: "CBB", nba: "NBA", nhl: "NHL", mch: "Men’s College Hockey", pga: "PGA Tour", wvb: "Women’s College Volleyball" };
 const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 
 const state = {
@@ -560,6 +560,7 @@ function setScoreStatus(message = "") {
 }
 
 function clearTableForFullLoad() {
+  lastLiveSlate = null;
   const tbl = $("tbl");
   const tbody = $("tbody");
   const board = $("cardBoard");
@@ -2323,6 +2324,7 @@ function buildLivePgaLeaders(leaders) {
 }
 
 let previousFootballSlate = new Map();
+let lastLiveSlate = null;
 
 // Scores refresh every few seconds, but Live Now reorders its games at most once a minute so
 // the list doesn't keep shuffling. A game that reaches overtime or a close finish (the server
@@ -2387,6 +2389,20 @@ function restoreScoreboardScroll(position) {
   if (Math.abs(y - window.scrollY) >= 1) window.scrollTo(0, y);
 }
 
+function refreshLiveSlateFavorites() {
+  if (state.sport !== "live" || !lastLiveSlate?.live?.length) return;
+  const scrollPosition = captureScoreboardScroll();
+  renderLiveSlate(lastLiveSlate, scrollPosition?.order);
+  restoreScoreboardScroll(scrollPosition);
+}
+
+function orderLiveSlateCards(cards, order, prioritizeFavorites) {
+  const favorites = new Set(prioritizeFavorites ? cards.filter(isFavoriteLiveGame) : []);
+  const rank = game => order?.get(game.sport + ":" + game.id) ?? order?.size ?? 0;
+  // Personal favorites come first. Keep the existing order within each group during refreshes.
+  cards.sort((a, b) => Number(favorites.has(b)) - Number(favorites.has(a)) || rank(a) - rank(b));
+}
+
 function renderLiveSlate(data, order = null) {
   const board = $("cardBoard");
   if (!board) return;
@@ -2401,11 +2417,8 @@ function renderLiveSlate(data, order = null) {
   ] : [];
   const groupHeadings = new Map(groups.filter(([, games]) => games.length).map(([label, games]) => [games[0], label]));
   const cards = isFavorites ? groups.flatMap(([, games]) => games) : live.length ? live : upcoming;
-  if (order) {
-    // Scores still refresh, but a change in game priority should not move the list mid-scroll.
-    const rank = game => order.get(game.sport + ":" + game.id) ?? order.size;
-    cards.sort((a, b) => rank(a) - rank(b));
-  }
+  const prioritizeFavorites = !isFavorites && live.length > 0;
+  if (order || prioritizeFavorites) orderLiveSlateCards(cards, order, prioritizeFavorites);
 
   const heading = $("liveSlateHeading");
   if (heading) {
@@ -2715,6 +2728,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     document.documentElement.classList.toggle("future", isSportSchedule && sport !== "mlb" && data.mode === "future");
     let pollMode = idleMode;
     if (sport === "live") {
+      lastLiveSlate = data;
       renderLiveSlate(data, silent && state.hasData ? heldLiveSlateOrder(data, scrollPosition?.order) : null);
       if (!silent || !state.hasData) liveSlateReorder = { at: Date.now(), urgent: urgentLiveGames(data) };
       if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";

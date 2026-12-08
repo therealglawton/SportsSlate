@@ -343,6 +343,7 @@ def get_favorites_slate(
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
     yesterday = today - timedelta(days=1)
+    first_result_date, last_result_date = yesterday.isoformat(), today.isoformat()
     interests: dict[Sport, set[str]] = {}
     for sport, team_id in favorites:
         interests.setdefault(sport, set()).add(team_id)
@@ -358,13 +359,10 @@ def get_favorites_slate(
     unavailable.update(old_unavailable)
     recent = {}
     for card in yesterday_cards + today_cards:
-        if eligible(card) and yesterday.isoformat() <= card["date"] <= today.isoformat():
+        if eligible(card) and first_result_date <= card["date"] <= last_result_date:
             recent[(card["sport"], card["id"])] = card
     live = [card for card in recent.values() if card["state"] == "in"]
-    results = sorted(
-        (card for card in recent.values() if card["state"] == "post"),
-        key=lambda card: (card["date"], card["start"] or ""), reverse=True,
-    )
+    results = [card for card in recent.values() if card["state"] == "post"]
     upcoming = _upcoming_window(
         sports, today, now, eligible, today_cards, stale, unavailable, limit=None,
     )
@@ -394,7 +392,11 @@ def get_favorites_slate(
 
         live = merge(live, "in")
         upcoming = sorted(merge(upcoming, "pre"), key=lambda card: (card["date"], _start_time(card["start"]) or now))
-        results = sorted(merge(results, "post"), key=lambda card: (card["date"], card["start"] or ""), reverse=True)
+        results = merge(results, "post")
+    results = sorted(
+        (card for card in results if first_result_date <= card["date"] <= last_result_date),
+        key=lambda card: (card["date"], card["start"] or ""), reverse=True,
+    )
     return {
         "live": live, "upcoming": upcoming, "results": results, "lookahead_days": LOOKAHEAD_DAYS,
         "stale_sports": [sport for sport in sports if sport in stale],

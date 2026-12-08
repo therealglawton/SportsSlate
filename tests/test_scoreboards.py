@@ -1043,14 +1043,22 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual([event["id"] for event in data["upcoming"]], ["upcoming"])
         self.assertEqual([event["id"] for event in data["results"]], ["today", "yesterday"])
 
-    def test_saved_games_show_only_the_selected_matchup_even_after_it_is_final(self):
+    def test_saved_game_finals_include_only_today_and_yesterday(self):
         now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
-        events = [game("42", "post", "2025-11-12T19:00:00Z"), game("43", "post", "2025-11-12T20:00:00Z")]
-        with patch.object(slate, "_scoreboard", return_value=Snapshot({"events": events}, 123)):
-            data = slate.get_favorites_slate([], saved_games=[("cbb", "42", date(2025, 11, 12))], now=now)
-        self.assertEqual([item["id"] for item in data["results"]], ["42"])
-        self.assertEqual(data["live"], [])
-        self.assertEqual(data["upcoming"], [])
+        events = {
+            "20251113": [game("old", "post", "2025-11-14T02:00:00Z")],
+            "20251114": [game("yesterday", "post", "2025-11-15T02:00:00Z")],
+            "20251115": [game("today", "post", "2025-11-15T15:00:00Z"), game("live", "in"), game("unsaved", "post")],
+            "20251116": [game("upcoming", "pre", "2025-11-16T19:00:00Z")],
+            "20251117": [game("future-final", "post", "2025-11-17T19:00:00Z")],
+        }
+        saved = [("cbb", event["id"], datetime.strptime(day, "%Y%m%d").date())
+                 for day, games in events.items() for event in games if event["id"] != "unsaved"]
+        with patch.object(slate, "_scoreboard", side_effect=lambda _, day: Snapshot({"events": events[day]}, 123)):
+            data = slate.get_favorites_slate([], saved_games=saved, now=now)
+        self.assertEqual([item["id"] for item in data["results"]], ["today", "yesterday"])
+        self.assertEqual([item["id"] for item in data["live"]], ["live"])
+        self.assertEqual([item["id"] for item in data["upcoming"]], ["upcoming"])
 
     def test_favorites_keep_all_remaining_games_today_and_look_ahead(self):
         now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
