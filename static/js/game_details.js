@@ -31,6 +31,17 @@ function renderGameDetailsTitle(selection) {
   const { game, sport } = selection;
   const title = $("gameDetailsTitle");
   const matchup = $("gameDetailsMatchup");
+  const showScores = ["in", "post"].includes(game.status_state) && (game.away_score != null || game.home_score != null);
+  matchup.classList.toggle("has-team-scores", showScores);
+  for (const [side, id] of [["away", "gameDetailsAwayScore"], ["home", "gameDetailsHomeScore"]]) {
+    const score = $(id);
+    score.hidden = !showScores;
+    if (showScores) {
+      const value = String(game[side + "_score"] ?? "—");
+      if (score.textContent !== value) score.textContent = value;
+      score.setAttribute("aria-label", gameTeamName(game, side) + " score " + value);
+    }
+  }
   const text = gameDetailsTitle(game);
   const params = gameReturnParams(selection);
   const key = JSON.stringify([params.toString(), text, game.away_team_id, game.home_team_id, game.away_logo, game.home_logo]);
@@ -253,6 +264,7 @@ async function refreshGameDetails(force = false) {
       selection.playDrives = data.play_drives;
     }
     if (data.box_score) selection.boxScore = data.box_score;
+    selection.basketballSituation = data.basketball_situation || null;
     const missingPredictor = isGamePregame(selection.game) && !data.matchup_predictor && selection.matchupPredictor;
     const missingProbability = selection.game.status_state === "in" && !data.win_probability && selection.winProbability;
     selection.matchupPredictor = isGamePregame(selection.game) ? data.matchup_predictor || selection.matchupPredictor : null;
@@ -671,7 +683,9 @@ function renderGameDetailsPanels(selection) {
   const limited = selection.sport === "mch" && selection.receivedReply;
   const coverage = limited ? collegeHockeyCoverage(selection) : { plays: true, stats: true };
   const showPlays = showGameSections && coverage.plays && (selection.sport !== "wvb" || Boolean(selection.plays?.length));
-  const showStatsTab = showGameSections && coverage.stats && !["mlb", "wvb"].includes(selection.sport);
+  const hasBoxStats = coverage.stats && !["mlb", "wvb"].includes(selection.sport);
+  const hasLineScore = Boolean(selection.game.period_scores?.length);
+  const showStatsTab = showGameSections && (hasBoxStats || hasLineScore);
   const showStats = showStatsTab && (selection.section === "stats" || !showPlays);
   const hasTorvik = selection.sport === "cbb" && selection.game.status_state === "in";
   const showTorvik = hasTorvik && selection.section === "torvik";
@@ -684,7 +698,7 @@ function renderGameDetailsPanels(selection) {
   $("gameDetailsStatsPanel").hidden = !showStats;
   torvikPanel.hidden = !showTorvik;
   if (showTorvik) torvikPanel.replaceChildren(buildTorvikComparison(selection));
-  views.hidden = !showStats;
+  views.hidden = !showStats || !hasBoxStats;
   for (const button of $("gameDetails").querySelectorAll("[data-game-section]")) {
     const section = button.dataset.gameSection;
     button.hidden = section === "pregame" ? !pregame : section === "torvik" ? !hasTorvik
@@ -693,9 +707,12 @@ function renderGameDetailsPanels(selection) {
   }
   if (!showStats) return;
 
-  const showTeamStats = selection.statsView === "team";
+  $("gameDetailsScore").hidden = !hasLineScore;
+  if (hasLineScore) renderGamePeriodScores(selection);
+  const showTeamStats = hasBoxStats && selection.statsView === "team";
   $("gameDetailsTeamPanel").hidden = !showTeamStats;
-  $("gameDetailsPlayerPanel").hidden = showTeamStats;
+  $("gameDetailsPlayerPanel").hidden = !hasBoxStats || showTeamStats;
+  if (!hasBoxStats) return;
   for (const button of views.querySelectorAll("[data-game-stats-view]")) {
     const view = button.dataset.gameStatsView;
     if (view !== "team") button.textContent = gameTeamName(selection.game, view);
@@ -705,19 +722,72 @@ function renderGameDetailsPanels(selection) {
   else renderGamePlayerStats(selection);
 }
 
+function renderGameHeaderSituation(selection) {
+  const { game, sport, basketballSituation } = selection;
+  const matchup = $("gameDetailsMatchup");
+  const liveScore = game.status_state === "in" && !matchup.hidden && matchup.classList.contains("has-team-scores");
+  const center = $("gameDetailsMatchupCenter");
+  const ticking = liveScore && game.display_clock && (!game.status_name || game.status_name === "STATUS_IN_PROGRESS");
+  const period = gamePeriodLabel(sport, game.period, game.status_detail);
+  const centerLines = liveScore
+    ? (ticking && sport !== "mlb" ? [period, game.display_clock].filter(Boolean) : [game.status_detail || "Live"])
+    : ["at"];
+  const basketball = liveScore && basketballSituation?.period === game.period ? basketballSituation : {};
+  const key = JSON.stringify([centerLines, liveScore, basketball, game.timeouts_remaining]);
+  if (selection.headerSituationKey !== key) {
+    selection.headerSituationKey = key;
+    center.classList.toggle("game-details-live-clock", liveScore);
+    center.replaceChildren(...centerLines.map((label) => {
+      const line = document.createElement("span");
+      line.textContent = label;
+      return line;
+    }));
+    for (const [side, suffix] of [["away", "Away"], ["home", "Home"]]) {
+      const stats = basketball[side] || {};
+      const timeouts = liveScore ? game.timeouts_remaining?.[side] ?? stats.timeouts : null;
+      const target = $("gameDetails" + suffix + "Situation");
+      target.replaceChildren();
+      if (Number.isInteger(timeouts)) {
+        const dots = document.createElement("span");
+        dots.className = "game-details-timeouts";
+        const label = timeouts + " timeouts remaining";
+        dots.setAttribute("role", "img");
+        dots.setAttribute("aria-label", label);
+        dots.title = label;
+        const capacity = sport === "nba" ? 7 : sport === "cbb" ? 4 : 3;
+        for (let index = 0; index < Math.max(timeouts, capacity); index++) {
+          const dot = document.createElement("span");
+          if (index < timeouts) dot.className = "is-remaining";
+          dots.appendChild(dot);
+        }
+        target.appendChild(dots);
+      }
+      for (const label of [Number.isInteger(stats.fouls) ? "Fouls: " + stats.fouls : "", stats.bonus]) {
+        if (!label) continue;
+        const line = document.createElement("span");
+        line.textContent = label;
+        target.appendChild(line);
+      }
+      target.hidden = !target.childElementCount;
+    }
+  }
+  return liveScore;
+}
+
 function renderGameDetails(selection, status) {
   const { game, sport } = selection;
   const live = game.status_state === "in";
   const final = /^STATUS_FINAL(?:$|_)/.test(game.status_name || "") || (game.status_state === "post" && !game.status_name);
   const scheduled = isGamePregame(game);
   renderGameDetailsTitle(selection);
+  const clockInScore = renderGameHeaderSituation(selection);
   if (typeof renderGameFavoriteButtons === "function") renderGameFavoriteButtons(selection);
   $("gameDetailsLeague").textContent = SPORT_LABELS[sport];
   const badge = $("gameDetailsState");
   badge.textContent = live ? "Live" : final ? (sport === "mch" ? game.status_detail || "Final" : "Final")
     : scheduled ? "Scheduled" : game.status_detail || "Game details";
   badge.classList.toggle("is-live", live);
-  $("gameDetailsClock").textContent = live ? footballClockText(game) :
+  $("gameDetailsClock").textContent = live ? (clockInScore ? game.football_live?.down_distance || "" : footballClockText(game)) :
     scheduled && game.start_utc ? formatLocalTime(game.start_utc) : "";
   const statusLine = $("gameDetailsStatus");
   if (!status && sport === "mch" && selection.receivedReply && (live || final)) {
@@ -754,9 +824,6 @@ function renderGameDetails(selection, status) {
       field.appendChild(buildFootballSituation({ ...situation, last_play: "" }, teamNames));
     }
   }
-  const showScore = Boolean(game.status_state) && !scheduled;
-  $("gameDetailsScore").hidden = !showScore;
-  if (showScore) renderGamePeriodScores(selection);
   const liveProbability = $("gameDetailsWinProbability");
   liveProbability.replaceChildren();
   liveProbability.hidden = !live || !selection.winProbability;

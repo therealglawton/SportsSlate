@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from threading import Lock
@@ -309,7 +310,10 @@ def _upcoming_window(
     return sorted(unique.values(), key=lambda card: _start_time(card["start"]))[:UPCOMING_LIMIT]
 
 
-def get_favorites_slate(favorites: list[tuple[Sport, str]], *, now: datetime | None = None) -> dict:
+def get_favorites_slate(
+    favorites: list[tuple[Sport, str]], *, saved_games: Sequence[tuple[Sport, str, date]] = (),
+    now: datetime | None = None,
+) -> dict:
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
     yesterday = today - timedelta(days=1)
@@ -338,6 +342,33 @@ def get_favorites_slate(favorites: list[tuple[Sport, str]], *, now: datetime | N
     upcoming = _upcoming_window(
         sports, today, now, eligible, today_cards, stale, unavailable, fill_from_future=False,
     )
+    if saved_games:
+        dates: dict[date, dict[Sport, set[str]]] = {}
+        for sport, event_id, game_date in saved_games:
+            if sport != "pga":
+                dates.setdefault(game_date, {}).setdefault(sport, set()).add(event_id)
+                if sport not in sports:
+                    sports.append(sport)
+
+        def load_saved(entry):
+            game_date, ids = entry
+            cards, cached, missing = _load(list(ids), game_date.strftime("%Y%m%d"), game_date)
+            return [card for card in cards if str(card["id"]) in ids[card["sport"]]], cached, missing
+
+        with ThreadPoolExecutor(max_workers=4) as saved_pool:
+            saved = []
+            for cards, cached, missing in saved_pool.map(load_saved, dates.items()):
+                saved.extend(cards)
+                stale.update(cached)
+                unavailable.update(missing)
+
+        def merge(cards, state):
+            return list({(card["sport"], card["id"]): card
+                         for card in cards + [item for item in saved if item["state"] == state]}.values())
+
+        live = merge(live, "in")
+        upcoming = sorted(merge(upcoming, "pre"), key=lambda card: _start_time(card["start"]) or now)
+        results = sorted(merge(results, "post"), key=lambda card: (card["date"], card["start"] or ""), reverse=True)
     return {
         "live": live, "upcoming": upcoming, "results": results, "lookahead_days": LOOKAHEAD_DAYS,
         "stale_sports": [sport for sport in sports if sport in stale],

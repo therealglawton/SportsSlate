@@ -33,6 +33,14 @@ SCHEMA = (
         value TEXT NOT NULL,
         PRIMARY KEY (google_sub, name)
     )""",
+    """CREATE TABLE IF NOT EXISTS sports_slate_favorite_games (
+        google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
+        sport TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        game_date TEXT NOT NULL,
+        label TEXT NOT NULL,
+        PRIMARY KEY (google_sub, sport, event_id)
+    )""",
 )
 
 
@@ -140,7 +148,29 @@ class AccountStore:
                 WHERE google_sub = :sub
                 ORDER BY sport, label, team_id
             """), {"sub": google_sub}).mappings()
-            return [dict(row) for row in rows]
+            favorites = [dict(row) for row in rows]
+            games = conn.execute(text("""
+                SELECT sport, event_id, game_date AS date, label FROM sports_slate_favorite_games
+                WHERE google_sub = :sub ORDER BY game_date DESC, sport, event_id
+            """), {"sub": google_sub}).mappings()
+            return favorites + [dict(row) for row in games]
+
+    def set_favorite_game(self, google_sub: str, sport: str, event_id: str, date: str, label: str, saved: bool):
+        self._ensure_schema()
+        fields = {"sub": google_sub, "sport": sport, "event_id": event_id, "date": date, "label": label}
+        with self.engine.begin() as conn:
+            if saved:
+                conn.execute(text("""
+                    INSERT INTO sports_slate_favorite_games (google_sub, sport, event_id, game_date, label)
+                    VALUES (:sub, :sport, :event_id, :date, :label)
+                    ON CONFLICT (google_sub, sport, event_id)
+                    DO UPDATE SET game_date = excluded.game_date, label = excluded.label
+                """), fields)
+            else:
+                conn.execute(text("""
+                    DELETE FROM sports_slate_favorite_games
+                    WHERE google_sub = :sub AND sport = :sport AND event_id = :event_id
+                """), fields)
 
     def set_favorite(self, google_sub: str, sport: str, team_id: str, label: str, saved: bool):
         self._ensure_schema()

@@ -78,6 +78,22 @@ class AccountTests(unittest.TestCase):
         remaining = self.client.get("/favorites").json()["favorites"]
         self.assertEqual({item["sport"] for item in remaining}, {"cbb", "nhl"})
 
+    def test_game_favorites_are_distinct_from_team_favorites(self):
+        token = self.store.start_session("first", "first@example.com", None)
+        self.client.cookies.set(self.cookie, token)
+        origin = {"Origin": self.origin}
+        team = {"sport": "cbb", "team_id": "84", "label": "Indiana", "saved": True}
+        game = {"sport": "cbb", "event_id": "84", "date": "2026-12-07",
+                "label": "Indiana at Iowa", "saved": True}
+        for selection in (team, game, game):
+            self.assertEqual(self.client.put("/favorites", headers=origin, json=selection).status_code, 200)
+        favorites = self.client.get("/favorites").json()["favorites"]
+        self.assertEqual(len(favorites), 2)
+        self.assertIn({key: value for key, value in game.items() if key != "saved"}, favorites)
+        self.assertEqual(self.client.put("/favorites", headers=origin, json={**game, "saved": False}).status_code, 200)
+        self.assertEqual(self.client.get("/favorites").json()["favorites"],
+                         [{"sport": "cbb", "team_id": "84", "label": "Indiana"}])
+
     def test_favorites_scoreboard_takes_explicit_sports_and_needs_no_account(self):
         with (
             TestClient(scoreboard.app, base_url=self.origin) as client,

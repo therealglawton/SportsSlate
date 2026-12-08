@@ -5,6 +5,7 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
+from services.basketball_situation import basketball_situation
 from services.build import get_torvik_home_win_chance
 from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games, period_scores
 from services.espn_analytics import latest_win_probability, matchup_predictor
@@ -26,9 +27,9 @@ def _fetch_espn_summary(sport: GameSport, event_id: str) -> dict:
     return response.json()
 
 
-def _summary_status(payload: dict) -> dict:
+def _summary_game_status(payload: dict) -> dict:
     header = ((payload.get("header") or {}).get("competitions") or [{}])[0] or {}
-    return (header.get("status") or {}).get("type") or {}
+    return header.get("status") or {}
 
 
 def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> dict:
@@ -36,13 +37,18 @@ def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> di
     boxscore = payload.get("boxscore")
     if not isinstance(boxscore, dict):
         boxscore = {}
-    state = _summary_status(payload).get("state")
+    status = _summary_game_status(payload)
+    state = (status.get("type") or {}).get("state")
     plays, drives = play_log(payload, sport)
-    return {
+    summary = {
         "plays": plays, "play_drives": drives,
         "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id, sport)},
         "win_probability": latest_win_probability(payload) if state in ("in", None) else None,
     }
+    period = status.get("period")
+    if sport in {"cbb", "nba"} and state == "in" and isinstance(period, int):
+        summary["basketball_situation"] = basketball_situation(payload, sport, period, side_by_id)
+    return summary
 
 
 def get_game_summary(sport: GameSport, event_id: str, state: str, side_by_id: dict):
@@ -154,7 +160,7 @@ def _player_stats(boxscore: dict, side_by_id: dict, sport: GameSport | None = No
 
 def _fetch_pregame_details(sport: GameSport, event_id: str, competitors: list[dict]) -> dict:
     payload = _fetch_espn_summary(sport, event_id)
-    status = _summary_status(payload)
+    status = (_summary_game_status(payload).get("type") or {})
     if status and not is_pregame(status):
         return {}
     return {
@@ -191,6 +197,13 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
     game = games[0]
     competition = raw["competitions"][0]
     status_type = (competition.get("status") or {}).get("type") or {}
+    game["display_clock"] = (competition.get("status") or {}).get("displayClock")
+    if game["status_state"] == "in" and sport in {"cbb", "nba", "cfb", "nfl"}:
+        situation = competition.get("situation") or {}
+        timeouts = {side: situation[f"{side}Timeouts"] for side in ("away", "home")
+                    if type(situation.get(f"{side}Timeouts")) is int and situation[f"{side}Timeouts"] >= 0}
+        if timeouts:
+            game["timeouts_remaining"] = timeouts
     game["url"] = mlb_game_url(event_id) if sport == "mlb" else espn_game_url(event_id, sport)
     game_period_scores = game["period_scores"] if sport == "wvb" else period_scores(competition)
     if sport == "cbb" and game["status_state"] == "in" and game["period"] == 1:

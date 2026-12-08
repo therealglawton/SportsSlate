@@ -865,7 +865,7 @@ function renderFootballLiveCard(card, game) {
   }
 }
 
-function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score], compactSpot = "") {
+function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score]) {
   const board = document.createElement("span");
   board.className = "matchup-scoreboard";
 
@@ -895,13 +895,6 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
       possession.className = "football-possession";
       possession.textContent = "Possession";
       team.appendChild(possession);
-    }
-    if (compactSpot && side === (game.football_live?.possession || "away")) {
-      const spot = document.createElement("span");
-      spot.className = "matchup-ball-position";
-      spot.textContent = compactSpot;
-      spot.title = "Ball at " + compactSpot;
-      team.appendChild(spot);
     }
     row.appendChild(team);
     if (scores) {
@@ -2425,9 +2418,7 @@ function renderLiveSlate(data) {
     } else if (game.away && game.home) {
       const scores = (inProgress || finished) && (game.away_score != null || game.home_score != null)
         ? [game.away_score, game.home_score] : null;
-      const spot = compactFootball && !detailsGame.football_live?.next_action
-        ? detailsGame.football_live?.ball_position : "";
-      const matchup = buildMatchupScoreboard(detailsGame, scores, spot);
+      const matchup = buildMatchupScoreboard(detailsGame, scores);
       if (scores && game.sport === "wvb") {
         matchup.setAttribute("role", "group");
         matchup.setAttribute("aria-label", "Sets won");
@@ -2447,11 +2438,24 @@ function renderLiveSlate(data) {
     if (["wvb", "cfb", "mch"].includes(game.sport)) appendGameContext(card, detailsGame, game.sport);
     appendPregameSpread(card, game.sport, detailsGame);
     appendExpandedGameFacts(card, detailsGame, game.sport);
-    if (game.network) {
-      const network = document.createElement("span");
-      network.className = "live-now-network";
-      network.textContent = game.network;
-      card.appendChild(network);
+    const ballPosition = compactFootball && !situation?.next_action ? situation?.ball_position : "";
+    if (game.network || ballPosition) {
+      const footer = document.createElement("span");
+      footer.className = "live-now-card-footer";
+      if (game.network) {
+        const network = document.createElement("span");
+        network.className = "live-now-network";
+        network.textContent = game.network;
+        footer.appendChild(network);
+      }
+      if (ballPosition) {
+        const spot = document.createElement("span");
+        spot.className = "live-now-ball-position";
+        spot.textContent = ballPosition;
+        spot.title = "Ball at " + ballPosition;
+        footer.appendChild(spot);
+      }
+      card.appendChild(footer);
     }
     board.appendChild(card);
   }
@@ -2512,7 +2516,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
   } else if (isFavorites) {
     requestedFavorites = [...(favoriteState.items?.values() || [])]
       .sort((a, b) => favoriteKey(a).localeCompare(favoriteKey(b)))
-      .map(({ sport, team_id }) => ({ sport, team_id }));
+      .map(({ sport, team_id, event_id, date }) => event_id ? { sport, event_id, date } : { sport, team_id });
     url = "/api/favorites/scoreboard";
     timeout = 30000;
     requestOptions = {

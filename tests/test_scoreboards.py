@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from services import build, espn, espn_analytics, game_details, mlb_espn, nfl_weeks, pga_espn, slate, torvik
 from services.play_by_play import play_log
+from services.basketball_situation import basketball_situation
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -409,6 +410,21 @@ class PgaTests(unittest.TestCase):
 
 class GameDetailsTests(unittest.TestCase):
     day = date(2025, 11, 15)
+
+    def test_live_college_basketball_counts_current_half_fouls_and_team_timeouts(self):
+        plays = [
+            {"id": "start", "period": {"number": 1}, "clock": {"displayValue": "20:00"}},
+            {"id": "tv", "period": {"number": 2}, "type": {"text": "OfficialTVTimeOut"}, "team": {"id": "1"}},
+            {"id": "team", "period": {"number": 1}, "type": {"text": "ShortTimeOut"}, "team": {"id": "2"}},
+            {"id": "oldFoul", "period": {"number": 1}, "type": {"text": "PersonalFoul"}, "team": {"id": "1"}},
+            *({"id": str(i), "period": {"number": 2}, "type": {"text": "PersonalFoul"}, "team": {"id": "1"}}
+              for i in range(7)),
+        ]
+        sides = {"1": "away", "2": "home"}
+        result = basketball_situation({"plays": plays}, "cbb", 2, sides)
+        self.assertEqual(result, {"period": 2, "away": {"fouls": 7, "timeouts": 3},
+                                  "home": {"fouls": 0, "timeouts": 3, "bonus": "Bonus"}})
+        self.assertEqual(basketball_situation({"plays": plays[1:]}, "cbb", 2, sides), {})
 
     def test_volleyball_board_and_overlay_share_live_set_scores(self):
         event = game("123", "in")
@@ -979,6 +995,15 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual([event["id"] for event in data["live"]], ["hockey-live"])
         self.assertEqual([event["id"] for event in data["upcoming"]], ["upcoming"])
         self.assertEqual([event["id"] for event in data["results"]], ["today", "yesterday"])
+
+    def test_saved_games_show_only_the_selected_matchup_even_after_it_is_final(self):
+        now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
+        events = [game("42", "post", "2025-11-12T19:00:00Z"), game("43", "post", "2025-11-12T20:00:00Z")]
+        with patch.object(slate, "_scoreboard", return_value=Snapshot({"events": events}, 123)):
+            data = slate.get_favorites_slate([], saved_games=[("cbb", "42", date(2025, 11, 12))], now=now)
+        self.assertEqual([item["id"] for item in data["results"]], ["42"])
+        self.assertEqual(data["live"], [])
+        self.assertEqual(data["upcoming"], [])
 
     def test_favorites_keep_all_remaining_games_today_without_loading_later_dates(self):
         now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)

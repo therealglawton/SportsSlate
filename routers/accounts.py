@@ -1,5 +1,6 @@
 import logging
 import os
+from datetime import date as Date
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -25,6 +26,8 @@ GOOGLE_DISCOVERY = "https://accounts.google.com/.well-known/openid-configuration
 class FavoriteChange(BaseModel):
     sport: Sport
     team_id: str = Field(default="", pattern=r"^(?:[0-9]{1,20})?$")
+    event_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    date: Date | None = None
     label: str = Field(default="", max_length=120)
     saved: bool
 
@@ -164,7 +167,18 @@ def create_account_app(
     def change_favorite(request: Request, change: FavoriteChange):
         check_origin(request)
         google_sub = require_matching_account(request)
-        label = change.label.strip() if change.team_id else ""
+        label = change.label.strip() if change.team_id or change.event_id else ""
+        if change.event_id:
+            if change.team_id or not change.date or change.sport == "pga" or (change.saved and not label):
+                raise HTTPException(422, "A supported game and date are required", headers=PRIVATE_HEADERS)
+            game_date = change.date.isoformat()
+            try:
+                store.set_favorite_game(google_sub, change.sport, change.event_id, game_date, label, change.saved)
+            except SQLAlchemyError as exc:
+                logger.warning("Could not save game favorite (%s)", type(exc).__name__)
+                raise HTTPException(503, "Could not save your favorite", headers=PRIVATE_HEADERS) from exc
+            return JSONResponse({"sport": change.sport, "event_id": change.event_id, "date": game_date,
+                                 "label": label, "saved": change.saved}, headers=PRIVATE_HEADERS)
         if change.saved and change.team_id and (not label or change.sport == "pga"):
             raise HTTPException(422, "A supported team name is required", headers=PRIVATE_HEADERS)
         try:

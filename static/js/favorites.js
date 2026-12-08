@@ -68,6 +68,7 @@ async function searchFavoriteTeams(query, sequence) {
 }
 
 function favoriteKey(item) {
+  if (item.event_id) return item.sport + ":game:" + item.event_id;
   return item.sport + ":" + item.team_id;
 }
 
@@ -140,12 +141,16 @@ function renderFavoriteManager({ teamsOnly = false } = {}) {
   const terms = favoriteSearchWords(query);
   const leagues = ALL_SPORTS.filter((sport) => favoriteLeagueMatches(sport, terms))
     .map((sport) => ({ sport, team_id: "", label: "" }));
+  const savedGames = [...(favoriteState.items?.values() || [])].filter((item) => item.event_id &&
+    terms.every((term) => favoriteSearchWords(item.label).some((word) => word.startsWith(term))));
   const groups = [
     [$("favoriteLeagueResults"), "Leagues", leagues],
     [teamResults, query ? "Teams" : "Saved teams", query ? data?.teams || []
       : [...(favoriteState.items?.values() || [])].filter((item) => item.team_id)],
+    [$("favoriteGameResults"), "Saved games", savedGames],
   ];
   for (const [target, name, items] of groups) {
+    if (!target) continue;
     if (teamsOnly && target !== teamResults) continue;
     if (!items.length) {
       target.replaceChildren();
@@ -161,7 +166,8 @@ function renderFavoriteManager({ teamsOnly = false } = {}) {
       button.type = "button";
       button.className = "favorite-button";
       const league = FAVORITE_LEAGUES[item.sport][0];
-      const label = item.team_id ? item.label + " · " + league : league;
+      const label = item.event_id ? item.label + " · " + item.date
+        : item.team_id ? item.label + " · " + league : league;
       updateFavoriteButton(button, item, label, label);
       group.append(button);
     }
@@ -175,7 +181,7 @@ function renderFavoriteManager({ teamsOnly = false } = {}) {
     else if (query && !data) message = "Searching teams…";
     else if (data?.unavailable_sports?.length) message = "Some team results are unavailable.";
     else if (data?.has_more) message = "Type more to narrow your results.";
-    else if (query && !leagues.length && !data?.teams.length) message = "No matching teams or leagues.";
+    else if (query && !leagues.length && !data?.teams.length && !savedGames.length) message = "No matching favorites.";
     if (directoryStatus.textContent !== message) directoryStatus.textContent = message;
   }
   $("retryFavorites").hidden = !favoriteState.loadFailed;
@@ -186,20 +192,14 @@ function renderFavoriteManager({ teamsOnly = false } = {}) {
 }
 
 function renderGameFavoriteButtons(selection) {
-  if (!$("gameDetailsMatchup")) return;
-  const { game, sport } = selection;
-  const signedIn = Boolean(favoriteState.account);
-  for (const side of ["Away", "Home"]) {
-    const button = $("favorite" + side + "Team");
-    const prefix = side.toLowerCase();
-    const teamId = String(game[prefix + "_team_id"] || "");
-    const short = game[prefix];
-    button.hidden = !signedIn || !/^[0-9]{1,20}$/.test(teamId) || !short;
-    if (button.hidden) continue;
-    updateFavoriteButton(button, {
-      sport, team_id: teamId, label: (game[prefix + "_full_name"] || short).slice(0, 120),
-    }, "");
-  }
+  const button = $("favoriteGame");
+  if (!button) return;
+  const { game, sport, eventId, date } = selection;
+  button.hidden = !favoriteState.account || !game.away || !game.home || !/^[0-9]{1,20}$/.test(eventId);
+  if (button.hidden) return;
+  const item = { sport, event_id: eventId, date, label: gameDetailsTitle(game).slice(0, 120) };
+  const saved = favoriteState.items?.has(favoriteKey(item));
+  updateFavoriteButton(button, item, saved ? "Saved" : "Save game", "game");
 }
 
 async function saveAccountFavorite(item) {
@@ -231,7 +231,10 @@ async function saveAccountFavorite(item) {
 
 function applyAccountFavorite(updated) {
   const key = favoriteKey(updated);
-  if (updated.saved) favoriteState.items.set(key, { sport: updated.sport, team_id: updated.team_id, label: updated.label });
+  if (updated.saved) {
+    const { saved, ...item } = updated;
+    favoriteState.items.set(key, item);
+  }
   else favoriteState.items.delete(key);
   if (state.sport === "favorites") loadGames();
 }

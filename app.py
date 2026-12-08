@@ -205,11 +205,15 @@ def day_slate(date: Date, sport: list[Sport] = Query(min_length=1, max_length=le
 class FavoriteScoreboardSelection(BaseModel):
     sport: Sport
     team_id: str = Field(default="", pattern=r"^(?:[0-9]{1,20})?$")
+    event_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    date: Date | None = None
 
 
 @app.post("/api/favorites/scoreboard")
 def favorites_scoreboard(favorites: list[FavoriteScoreboardSelection]):
-    return get_favorites_slate([(favorite.sport, favorite.team_id) for favorite in favorites])
+    teams = [(item.sport, item.team_id) for item in favorites if item.event_id is None]
+    games = [(item.sport, item.event_id, item.date) for item in favorites if item.event_id and item.date]
+    return get_favorites_slate(teams, saved_games=games) if games else get_favorites_slate(teams)
 
 
 @app.get("/api/nfl/scoreboard")

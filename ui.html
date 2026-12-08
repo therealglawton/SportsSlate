@@ -238,6 +238,7 @@
       <div id="favoriteManagerItems">
         <div id="favoriteLeagueResults"></div>
         <div id="favoriteTeamResults"></div>
+        <div id="favoriteGameResults"></div>
       </div>
       <p id="favoriteSearchStatus" class="favorite-status muted" role="status"></p>
       <button id="retryFavorites" class="secondary" type="button" hidden>Retry favorites</button>
@@ -287,25 +288,27 @@
             <span id="gameDetailsState"></span>
             <span id="gameDetailsClock"></span>
           </div>
-          <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
+          <div class="game-details-header-actions">
+            <button id="favoriteGame" class="game-details-save-game" type="button" hidden></button>
+            <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
+          </div>
         </div>
         <h2 id="gameDetailsTitle"></h2>
         <div id="gameDetailsMatchup" class="game-details-matchup" hidden>
           <div class="game-details-team">
+            <span id="gameDetailsAwayScore" class="game-details-team-score" hidden></span>
             <div id="gameDetailsAwayTeam" class="game-details-team-name"></div>
-            <button id="favoriteAwayTeam" class="favorite-button game-details-team-favorite" type="button" hidden></button>
+            <div id="gameDetailsAwaySituation" class="game-details-team-situation" hidden></div>
           </div>
-          <span class="game-details-matchup-at" aria-hidden="true">at</span>
+          <span id="gameDetailsMatchupCenter" class="game-details-matchup-at">at</span>
           <div class="game-details-team">
+            <span id="gameDetailsHomeScore" class="game-details-team-score" hidden></span>
             <div id="gameDetailsHomeTeam" class="game-details-team-name"></div>
-            <button id="favoriteHomeTeam" class="favorite-button game-details-team-favorite" type="button" hidden></button>
+            <div id="gameDetailsHomeSituation" class="game-details-team-situation" hidden></div>
           </div>
         </div>
         <p id="gameDetailsFavoriteStatus" class="favorite-status muted" role="status"></p>
       </header>
-      <div id="gameDetailsScore" class="game-details-score" role="group" aria-label="Score">
-        <div id="gameDetailsPeriods" class="game-details-periods"></div>
-      </div>
       <div id="gameDetailsNavigation" class="game-details-navigation">
         <nav class="game-details-sections" aria-label="Game details sections">
           <button type="button" data-game-section="pregame" aria-controls="gameDetailsPregamePanel" aria-pressed="false" hidden>Pregame</button>
@@ -334,6 +337,9 @@
           <p id="gameDetailsNoPlays" class="muted" hidden>Play-by-play is unavailable for this game.</p>
         </div>
         <div id="gameDetailsStatsPanel" hidden>
+          <section id="gameDetailsScore" class="game-details-score" aria-label="Scoring breakdown" hidden>
+            <div id="gameDetailsPeriods" class="game-details-periods"></div>
+          </section>
           <section id="gameDetailsTeamPanel" aria-label="Team stats" hidden></section>
           <section id="gameDetailsPlayerPanel" aria-label="Player stats" hidden>
             <div id="gameDetailsPlayerTables"></div>
