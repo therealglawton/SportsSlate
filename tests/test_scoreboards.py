@@ -1,15 +1,33 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
+import os
 from threading import Barrier
 import unittest
 from unittest.mock import Mock, call, patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from app import app
 from services import build, espn, espn_analytics, game_details, mlb_espn, nfl_weeks, pga_espn, slate, torvik
 from services.play_by_play import play_log
 from services.basketball_situation import basketball_situation
 from services.snapshots import Snapshot, SnapshotCache
+
+
+class BusySaturdayTests(unittest.TestCase):
+    def test_demo_is_opt_in_and_uses_the_shared_scoreboard(self):
+        with TestClient(app) as client, patch.dict(os.environ, {"SPORTSSLATE_ENABLE_BUSY_SATURDAY": "0"}):
+            self.assertEqual(client.get("/dev/busy-saturday").status_code, 404)
+            with patch.dict(os.environ, {"SPORTSSLATE_ENABLE_BUSY_SATURDAY": "1"}):
+                demo = client.get("/dev/busy-saturday")
+                public = client.get("/ui")
+        self.assertEqual(demo.status_code, 200)
+        self.assertIn("busy_saturday.js", demo.text)
+        self.assertNotIn("busy_saturday.js", public.text)
+        for shared in ('id="cardBoard"', '/static/js/ui.js?', '/static/js/game_details.js?', '/static/css/ui.css?'):
+            self.assertIn(shared, demo.text)
+            self.assertIn(shared, public.text)
 
 
 def game(event_id, state, start="2025-11-15T19:00:00Z", situation=None):

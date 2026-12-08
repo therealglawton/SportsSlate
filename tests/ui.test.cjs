@@ -8,6 +8,45 @@ const gameDetails = fs.readFileSync("static/js/game_details.js", "utf8");
 const account = fs.readFileSync("static/js/account.js", "utf8");
 const favorites = fs.readFileSync("static/js/favorites.js", "utf8");
 
+test("Busy Saturday replays state changes in memory and never falls through to a live request", async () => {
+  const buttons = new Map();
+  const element = {
+    addEventListener() {},
+    setAttribute() {},
+    querySelector(selector) {
+      if (!buttons.has(selector)) buttons.set(selector, { addEventListener(type, handler) { this[type] = handler; } });
+      return buttons.get(selector);
+    },
+  };
+  let time = 0;
+  const context = vm.createContext({
+    Date, URL, Response, performance: { now: () => time }, location: { origin: "http://localhost" },
+    document: { createElement: () => element, getElementById: () => element,
+      querySelector: () => ({ before() {} }), addEventListener() {} },
+    fetch: () => assert.fail("Unexpected network request"), loadGames() {}, refreshGameDetails() {},
+  });
+  vm.runInContext(fs.readFileSync("static/js/busy_saturday.js", "utf8"), context);
+  const slate = async () => (await context.fetch("/api/live?sport=nba&sport=nfl&sport=cbb")).json();
+  const first = await slate();
+  assert.equal(first.live.length, 17);
+  const upcoming = first.upcoming.find(game => game.sport === "cbb");
+  const pregame = await (await context.fetch("/api/game-details/cbb/" + upcoming.id)).json();
+  assert.equal(pregame.game.status_state, "pre");
+  assert.equal(pregame.game.pregame_odds.home.spread, -3.5);
+  buttons.get("[data-pause]").click();
+  time = 12000;
+  assert.deepEqual(await slate(), first);
+  for (let i = 0; i < 4; i++) buttons.get("[data-step]").click();
+  assert.ok((await slate()).live.some(game => game.detail.endsWith("OT")));
+  for (let i = 0; i < 8; i++) buttons.get("[data-step]").click();
+  const final = await (await context.fetch("/api/game-details/nba/" + first.live.find(game => game.sport === "nba").id)).json();
+  assert.equal(final.game.status_state, "post");
+  buttons.get("[data-reset]").click();
+  assert.deepEqual(await slate(), first);
+  assert.equal((await context.fetch("/api/unknown")).status, 404);
+  assert.equal((await context.fetch("https://example.com/api/live")).status, 404);
+});
+
 test("viewport zoom stays available in browser tabs and is disabled in installed apps", () => {
   const pwa = fs.readFileSync("static/js/pwa.js", "utf8");
   const original = "width=device-width,initial-scale=1,viewport-fit=cover";

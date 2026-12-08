@@ -12,6 +12,15 @@ on iPhone, so check changes against iOS Safari behavior, not only desktop Chrome
 - Bump `version.txt` with every change people will see. The page compares it with the server's
   version and reloads, which is how installed apps pick up new code.
 
+## Busy Saturday
+
+Run `SPORTSSLATE_ENABLE_BUSY_SATURDAY=1 python -m uvicorn app:app --port 8799`, then open
+`http://localhost:8799/dev/busy-saturday`. The route is disabled unless the flag is set.
+It loads the regular scoreboard and supplies simulated responses in the browser, including a
+demo account with seeded favorites. Pause, advance one update, or reset the clock to reproduce
+UI issues. Keep fixtures in `static/js/busy_saturday.js` in sync with API response shape changes.
+The simulator exercises UI behavior. It does not test production feed ingestion or server ranking.
+
 ## Live Now rules
 
 These fix bugs that only showed up on iPhone: the page jumped to the top of Live Now every

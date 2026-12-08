@@ -95,6 +95,17 @@ def version_icon_links(html: str) -> str:
 
 @app.get("/ui", response_class=HTMLResponse)
 def ui():
+    return render_scoreboard()
+
+
+@app.get("/dev/busy-saturday", response_class=HTMLResponse, include_in_schema=False)
+def busy_saturday():
+    if os.getenv("SPORTSSLATE_ENABLE_BUSY_SATURDAY") != "1":
+        raise HTTPException(status_code=404)
+    return render_scoreboard(demo=True)
+
+
+def render_scoreboard(*, demo: bool = False) -> HTMLResponse:
     html_content = UI_PATH.read_text(encoding="utf-8")
     # Inject version into asset URLs and meta tag for cache busting
     # Use regex to handle existing version numbers in script tags
@@ -130,7 +141,13 @@ def ui():
         f'content="{APP_VERSION}"'
     )
 
-    if ACCOUNTS_ENABLED:
+    if demo:
+        html_content = html_content.replace(
+            '<!-- Scoreboard development script -->',
+            f'<script src="/static/js/busy_saturday.js?v={APP_VERSION}"></script>',
+        )
+
+    if ACCOUNTS_ENABLED or demo:
         html_content = html_content.replace(
             '<div id="accountBar" class="account-bar" hidden>',
             '<div id="accountBar" class="account-bar">',
@@ -138,7 +155,11 @@ def ui():
     
     return HTMLResponse(
         content=version_icon_links(html_content),
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Referrer-Policy": "no-referrer"},
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Referrer-Policy": "no-referrer",
+            **({"X-Robots-Tag": "noindex"} if demo else {}),
+        },
     )
 
 

@@ -1,5 +1,5 @@
 const favoritesChannel = typeof BroadcastChannel === "function"
-  ? new BroadcastChannel("sportsSlate_favorites") : null;
+  ? new BroadcastChannel(globalThis.busySaturday ? "busySaturday_favorites" : "sportsSlate_favorites") : null;
 
 async function requestFavorites(account, options = {}) {
   const headers = { ...options.headers };

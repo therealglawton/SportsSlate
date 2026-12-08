@@ -13,11 +13,12 @@ const $ = (id) => document.getElementById(id);
 // ---------------------
 // App state (single source of truth)
 // ---------------------
-const STORAGE_KEY_SPORT = "sportsSlate_sport";
-const STORAGE_KEY_DATE = "sportsSlate_date";
-const STORAGE_KEY_VISIBLE_SPORTS = "sportsSlate_visibleSports";
-const STORAGE_KEY_LIVE_MAJOR_ONLY = "sportsSlate_liveMajorOnly";
-const STORAGE_KEY_GAME_CARD_VIEW = "sportsSlate_gameCardView";
+const scoreboardStorageKey = key => (globalThis.busySaturday ? "busySaturday_" : "") + "sportsSlate_" + key;
+const STORAGE_KEY_SPORT = scoreboardStorageKey("sport");
+const STORAGE_KEY_DATE = scoreboardStorageKey("date");
+const STORAGE_KEY_VISIBLE_SPORTS = scoreboardStorageKey("visibleSports");
+const STORAGE_KEY_LIVE_MAJOR_ONLY = scoreboardStorageKey("liveMajorOnly");
+const STORAGE_KEY_GAME_CARD_VIEW = scoreboardStorageKey("gameCardView");
 const SPORT_TABS = {
   mlb: "tabMlb",
   nfl: "tabNfl",
@@ -2799,7 +2800,7 @@ function getLocalAppVersion() {
 
 async function checkAndHandleVersionUpdate() {
   const localVersion = getLocalAppVersion();
-  const cacheKey = 'sportsSlate_checked_version';
+  const cacheKey = scoreboardStorageKey("checked_version");
   
   // Check if we already verified the version in this session
   const lastCheckedVersion = sessionStorage.getItem(cacheKey);
@@ -2867,9 +2868,10 @@ function boot() {
   wireFilters();
   wireNflWeekNavigation();
 
-  const isExistingTab = sessionStorage.getItem("sportsSlate_session_init") === "true";
+  const sessionKey = scoreboardStorageKey("session_init");
+  const isExistingTab = sessionStorage.getItem(sessionKey) === "true";
   if (!isExistingTab) {
-    sessionStorage.setItem("sportsSlate_session_init", "true");
+    sessionStorage.setItem(sessionKey, "true");
   }
 
   let initialSport = "live";
