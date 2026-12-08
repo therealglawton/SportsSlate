@@ -57,6 +57,29 @@ class ExploreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rankings._article_rows(article, teams, expected=3)
 
+    def test_nfl_power_rankings_choose_the_new_article_and_refresh_within_five_minutes(self):
+        old = "https://www.espn.com/nfl/story/_/id/50645384/nfl-power-rankings-week-13"
+        new = "https://www.espn.com/nfl/story/_/id/50715453/nfl-power-rankings-week-14"
+        search = {"results": [{"contents": [
+            {"displayName": "NFL Power Rankings: Week 13", "link": {"web": old}, "published": "2026-12-08T17:49:03Z"},
+            {"displayName": "NFL Power Rankings: Week 14", "link": {"web": new}, "published": "2026-12-08T17:05:42Z"},
+        ]}]}
+        teams = [{"team_id": "1", "label": "Detroit Lions"}, {"team_id": "2", "label": "Chicago Bears"}]
+        cache = SnapshotCache()
+        with (
+            patch.object(rankings, "snapshots", wraps=cache) as snapshots,
+            patch.object(rankings, "PRO_LEAGUES", {"nfl": 2}),
+            patch.object(rankings, "get_team_directory_snapshot", return_value=Snapshot(teams, 123)),
+            patch.object(rankings.requests, "get") as get,
+        ):
+            get.return_value.json.return_value = search
+            get.return_value.text = '<h2>1. Detroit Lions</h2><h2>2. Chicago Bears</h2>"datePublished":"2026-12-08"'
+            data = rankings.get_power_rankings("nfl")
+        self.assertEqual(data["source"], new)
+        self.assertEqual(data["date"], "Dec 8, 2026")
+        self.assertEqual(get.call_args_list[1].args[0], new)
+        self.assertEqual(snapshots.get.call_args.kwargs["ttl"], 300)
+
     def test_college_hockey_player_uses_espn_core_and_college_hockey_has_no_standings(self):
         athlete = {
             "id": "5275453", "displayName": "Chris Able", "position": {"displayName": "Defense"},
