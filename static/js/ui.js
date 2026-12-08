@@ -2324,11 +2324,36 @@ function buildLivePgaLeaders(leaders) {
 
 let previousFootballSlate = new Map();
 
+function captureLiveSlateScroll() {
+  const board = $("cardBoard");
+  if (!board || !window.scrollY || board.getBoundingClientRect().top > 0) return null;
+  const anchors = new Map();
+  for (const card of board.querySelectorAll("[data-live-game]")) {
+    const rect = card.getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < window.innerHeight) anchors.set(card.dataset.liveGame, rect.top);
+  }
+  return { y: window.scrollY, anchors };
+}
+
+function restoreLiveSlateScroll(position) {
+  if (!position) return;
+  const cards = new Map([...$("cardBoard").querySelectorAll("[data-live-game]")]
+    .map(card => [card.dataset.liveGame, card]));
+  let y = position.y;
+  for (const [key, top] of position.anchors) {
+    const card = cards.get(key);
+    if (!card) continue;
+    y = window.scrollY + card.getBoundingClientRect().top - top;
+    break;
+  }
+  if (Math.abs(y - window.scrollY) >= 1) window.scrollTo({ top: y, behavior: "instant" });
+}
+
 function renderLiveSlate(data) {
   const board = $("cardBoard");
   if (!board) return;
   const focusKey = focusedGameDetailsKey(board);
-  board.replaceChildren();
+  const content = document.createDocumentFragment();
   const isFavorites = state.sport === "favorites";
   const visible = (game) => isFavorites || state.visibleSports.includes(game.sport);
   const live = (data.live || []).filter(visible);
@@ -2357,7 +2382,7 @@ function renderLiveSlate(data) {
       empty.textContent = data.unavailable_sports?.length ? "No games found in the scoreboards currently available."
         : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
     }
-    board.appendChild(empty);
+    content.appendChild(empty);
   }
 
   const kickoffFormat = new Intl.DateTimeFormat(undefined, {
@@ -2375,13 +2400,14 @@ function renderLiveSlate(data) {
       const section = document.createElement("h2");
       section.className = "favorites-slate-heading";
       section.textContent = groupHeadings.get(game);
-      board.appendChild(section);
+      content.appendChild(section);
     }
     const inProgress = game.state === "in";
     const finished = game.state === "post";
     const card = document.createElement("button");
     card.type = "button";
     card.className = "game-card live-now-card " + (inProgress ? "live" : finished ? "final" : "upcoming");
+    card.dataset.liveGame = game.sport + ":" + game.id;
     const isFootball = game.sport === "nfl" || game.sport === "cfb";
     const compactFootball = !isFavorites && isFootball && inProgress;
     if (compactFootball) card.classList.add("live-now-football");
@@ -2457,9 +2483,10 @@ function renderLiveSlate(data) {
       }
       card.appendChild(footer);
     }
-    board.appendChild(card);
+    content.appendChild(card);
   }
   previousFootballSlate = footballSlate;
+  board.replaceChildren(content);
   board.style.display = cards.length ? "grid" : "block";
   restoreGameDetailsFocus(focusKey);
 }
@@ -2565,10 +2592,12 @@ async function loadGames(yyyymmdd = null, silent = false) {
   try {
     const data = isFavorites && !requestedFavorites.length ? {} : await fetchScoreData(url, timeout, requestOptions);
     if (request !== state.latestRequest) return;
+    const scrollPosition = silent && sport === "live" && state.hasData ? captureLiveSlateScroll() : null;
     clearError();
 
     if (data.snapshot?.stale && state.hasData) {
       setScoreStatus("Scores may be out of date. Showing the last available scores.");
+      restoreLiveSlateScroll(scrollPosition);
       return;
     }
 
@@ -2617,6 +2646,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     if (sport === "live" || isFavorites) status.push(slateStatus(data));
     if (sport === "cbb" && data.warning) status.push(data.warning);
     setScoreStatus(status.filter(Boolean).join(" "));
+    restoreLiveSlateScroll(scrollPosition);
     state.hasData = true;
     setPollingMode(pollMode);
   } catch (error) {
