@@ -200,6 +200,35 @@ tbody tr:last-child > * { border-bottom: 0; }
 .metrics > div { background: var(--surface); padding: 12px; }
 .metrics dt { color: var(--muted); font-size: .8rem; }
 .metrics dd { margin: 3px 0 0; font-size: 1.25rem; font-weight: 750; }
+
+.team-stat-group {
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.team-stat-group summary {
+  padding: 11px 13px;
+  background: var(--surface);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.team-stat-values { margin: 0; }
+.team-stat-values > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 12px;
+  padding: 9px 13px;
+  border-top: 1px solid var(--line);
+  font-size: .875rem;
+}
+.team-stat-values dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .bio { margin-top: 22px; }
 .bio dd { font-size: .95rem; }
 

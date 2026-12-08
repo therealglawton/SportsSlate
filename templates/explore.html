@@ -133,11 +133,33 @@
         <nav class="tabs" aria-label="Team sections">
           <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}{% if team_context %}?{{ team_context }}{% endif %}"{% if tab == "schedule" %} aria-current="page"{% endif %}>Schedule</a>
           <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}?tab=roster{% if team_context %}&amp;{{ team_context }}{% endif %}"{% if tab == "roster" %} aria-current="page"{% endif %}>Roster</a>
+          <a data-detail-tab href="/teams/{{ sport }}/{{ data.team.id }}?tab=stats{% if team_context %}&amp;{{ team_context }}{% endif %}"{% if tab == "stats" %} aria-current="page"{% endif %}>Stats</a>
         </nav>
         {% if tab == "schedule" %}
           {% if data.upcoming %}<section><h2>Upcoming</h2>{{ schedule(data.upcoming) }}</section>{% endif %}
           {% if data.results %}<section><h2>Results</h2>{{ schedule(data.results) }}</section>{% endif %}
           {% if not data.upcoming and not data.results %}<p class="empty">No schedule is currently available.</p>{% endif %}
+        {% elif tab == "stats" %}
+          <section aria-label="Season team stats">
+            <h2>{{ data.season or "" }} Team stats</h2>
+            {% if data.stat_groups %}
+              {% if data.schedule_stats %}<p class="subtle">Based on completed games in the team’s ESPN schedule.</p>
+              {% elif data.season_type %}<p class="subtle">{{ data.season_type }}</p>{% endif %}
+              {% for group in data.stat_groups %}
+                <details class="team-stat-group"{% if loop.first %} open{% endif %}>
+                  <summary>{{ group.name }}</summary>
+                  <dl class="team-stat-values">
+                    {% for item in group["items"] %}
+                      <div>
+                        <dt{% if item.description %} title="{{ item.description }}"{% endif %}>{{ item.label }}</dt>
+                        <dd>{{ item.value }}</dd>
+                      </div>
+                    {% endfor %}
+                  </dl>
+                </details>
+              {% endfor %}
+            {% else %}<p class="empty">No season stats are currently available for this team.</p>{% endif %}
+          </section>
         {% else %}
           {% for group in data.groups %}
           <section>

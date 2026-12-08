@@ -16,6 +16,26 @@ class ExploreTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
+    def test_team_stats_uses_requested_season_and_keeps_zero_values(self):
+        data = {
+            "team": {"id": "10", "displayName": "Yankees"},
+            "season": {"displayName": "2026", "name": "Off Season"},
+            "requestedSeason": {"displayName": "2026", "name": "Regular Season"},
+            "results": {"stats": {"categories": [{"displayName": "Batting", "stats": [
+                {"displayName": "Runs", "displayValue": "0"},
+                {"displayName": "Unknown", "displayValue": "--"},
+            ]}]}},
+        }
+        with patch.object(explore, "_feed", return_value=data) as feed:
+            response = self.client.get("/teams/mlb/10?tab=stats")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("/teams/10/statistics", feed.call_args.args[0])
+        self.assertEqual(feed.call_args.kwargs["seasontype"], 2)
+        self.assertIn('aria-current="page">Stats', response.text)
+        self.assertIn("Regular Season", response.text)
+        self.assertIn("<dd>0</dd>", response.text)
+        self.assertNotIn("Unknown", response.text)
+
     def test_rankings_page_shows_the_selected_college_poll_and_team_links(self):
         team = {"id": "61", "location": "Georgia", "name": "Bulldogs",
                 "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/61.png"}

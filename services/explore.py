@@ -193,10 +193,46 @@ def _event(sport: ExploreSport, team_id: str, event: dict) -> dict | None:
     }
 
 
+def _team_stat_groups(data: dict) -> list[dict]:
+    groups = []
+    for category in ((data.get("results") or {}).get("stats") or {}).get("categories") or []:
+        items = []
+        for stat in category.get("stats") or []:
+            label = stat.get("displayName") or stat.get("shortDisplayName")
+            value = stat.get("displayValue")
+            if label and value not in (None, "", "--", "—"):
+                items.append({"label": label, "value": value, "description": stat.get("description")})
+        if items:
+            groups.append({"name": category.get("displayName") or category.get("name") or "Team stats", "items": items})
+    return groups
+
+
+def _schedule_stat_groups(sport: ExploreSport, team_id: str, schedule: dict) -> list[dict]:
+    scores = {}
+    for event in schedule.get("events") or []:
+        game = _event(sport, team_id, event)
+        if game and game["id"] and game["past"]:
+            match = re.fullmatch(r"(?:[WLT] )?(\d+)–(\d+)", game["status"])
+            if match:
+                scores[game["id"]] = tuple(map(int, match.groups()))
+    if not scores:
+        return []
+    games = len(scores)
+    unit = {"wvb": "Sets", "mch": "Goals", "nhl": "Goals", "mlb": "Runs"}.get(sport, "Points")
+    per_game = "match" if sport == "wvb" else "game"
+    return [{"name": "Completed matches" if sport == "wvb" else "Completed games", "items": [
+        {"label": "Matches played" if sport == "wvb" else "Games played", "value": games},
+        {"label": f"{unit} for per {per_game}", "value": f"{sum(own for own, _ in scores.values()) / games:.1f}"},
+        {"label": f"{unit} against per {per_game}", "value": f"{sum(opp for _, opp in scores.values()) / games:.1f}"},
+    ]}]
+
+
 def get_team(sport: ExploreSport, team_id: str, view: str) -> dict | None:
     base = f"{ESPN_TEAMS_URLS[sport]}/{team_id}"
+    resource = "statistics" if view == "stats" else view
+    params = {"seasontype": 2} if sport == "mlb" and view == "stats" else {}
     try:
-        data = _feed(f"{base}/{view}", ttl=180 if view == "schedule" else 1200)
+        data = _feed(f"{base}/{resource}", ttl=180 if view == "schedule" else 1200, **params)
     except FeedUnavailable:
         data = None
     identity = (data or {}).get("team") or {}
@@ -210,6 +246,18 @@ def get_team(sport: ExploreSport, team_id: str, view: str) -> dict | None:
     season = data.get("season") or {}
     if view == "roster":
         return {"team": team, "season": season.get("displayName"), "groups": _roster_groups(data.get("athletes") or [])}
+    if view == "stats":
+        groups = _team_stat_groups(data)
+        if groups:
+            season = data.get("requestedSeason") or season
+            return {"team": team, "season": season.get("displayName"), "season_type": season.get("name"),
+                    "stat_groups": groups}
+        try:
+            schedule = _feed(f"{base}/schedule", ttl=180) or {}
+        except FeedUnavailable:
+            schedule = {}
+        return {"team": team, "season": (schedule.get("season") or {}).get("displayName"),
+                "stat_groups": _schedule_stat_groups(sport, team_id, schedule), "schedule_stats": True}
 
     events = [row for event in data.get("events") or [] if (row := _event(sport, team_id, event))]
     events.sort(key=lambda event: event["sort"])

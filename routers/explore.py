@@ -140,7 +140,7 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
     @router.get("/teams/{sport}/{team_id}", include_in_schema=False)
     def team(
         request: Request, sport: ExploreSport, team_id: str = PathParam(pattern=ID_PATTERN),
-        tab: Literal["schedule", "roster"] = "schedule",
+        tab: Literal["schedule", "roster", "stats"] = "schedule",
         game: str = "",
         date: str = "",
         team: str = "",
