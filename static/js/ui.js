@@ -865,7 +865,7 @@ function renderFootballLiveCard(card, game) {
   }
 }
 
-function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score]) {
+function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score], compactSpot = "") {
   const board = document.createElement("span");
   board.className = "matchup-scoreboard";
 
@@ -895,6 +895,13 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
       possession.className = "football-possession";
       possession.textContent = "Possession";
       team.appendChild(possession);
+    }
+    if (compactSpot && side === (game.football_live?.possession || "away")) {
+      const spot = document.createElement("span");
+      spot.className = "matchup-ball-position";
+      spot.textContent = compactSpot;
+      spot.title = "Ball at " + compactSpot;
+      team.appendChild(spot);
     }
     row.appendChild(team);
     if (scores) {
@@ -2383,6 +2390,8 @@ function renderLiveSlate(data) {
     card.type = "button";
     card.className = "game-card live-now-card " + (inProgress ? "live" : finished ? "final" : "upcoming");
     const isFootball = game.sport === "nfl" || game.sport === "cfb";
+    const compactFootball = !isFavorites && isFootball && inProgress;
+    if (compactFootball) card.classList.add("live-now-football");
     let detailsGame = {
       ...game, event_id: game.id, status_state: game.state, status_detail: game.detail, start_utc: game.start,
     };
@@ -2416,7 +2425,9 @@ function renderLiveSlate(data) {
     } else if (game.away && game.home) {
       const scores = (inProgress || finished) && (game.away_score != null || game.home_score != null)
         ? [game.away_score, game.home_score] : null;
-      const matchup = buildMatchupScoreboard(detailsGame, scores);
+      const spot = compactFootball && !detailsGame.football_live?.next_action
+        ? detailsGame.football_live?.ball_position : "";
+      const matchup = buildMatchupScoreboard(detailsGame, scores, spot);
       if (scores && game.sport === "wvb") {
         matchup.setAttribute("role", "group");
         matchup.setAttribute("aria-label", "Sets won");

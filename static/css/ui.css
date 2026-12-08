@@ -1728,6 +1728,44 @@ html.expanded-game-cards .expanded-game-facts {
   margin-top: 3px;
 }
 
+.matchup-ball-position {
+  display: none;
+}
+
+html:not(.expanded-game-cards) .live-now-football > .football-situation {
+  display: none;
+}
+
+html:not(.expanded-game-cards) .live-now-football .matchup-score-team {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+html:not(.expanded-game-cards) .live-now-football .football-possession {
+  flex: 0 0 5px;
+  height: 5px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #166534;
+  color: transparent;
+  font-size: 0;
+}
+
+html:not(.expanded-game-cards) .live-now-football .matchup-ball-position {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
 .game-card .matchup-score-value {
   font-size: 18px;
 }
