@@ -2357,7 +2357,43 @@ function restoreScoreboardScroll(position) {
     y = anchoredY;
     break;
   }
-  if (Math.abs(y - window.scrollY) >= 1) window.scrollTo({ top: y, behavior: "instant" });
+  if (Math.abs(y - window.scrollY) >= 1) window.scrollTo(0, y);
+  holdScoreboardScroll(y);
+}
+
+// iOS Safari can pull the page back to the top a moment after the cards are replaced,
+// after the restore above has already run. For a short while after each refresh, put the
+// reader back if the page jumps toward the top without them touching it.
+const SCROLL_HOLD_MS = 600;
+let scoreboardScrollHold = null;
+let lastScrollInputAt = 0;
+
+function wireScrollInputTracking() {
+  for (const type of ["touchstart", "touchmove", "wheel", "keydown", "mousedown"]) {
+    window.addEventListener(type, () => { lastScrollInputAt = performance.now(); }, { passive: true, capture: true });
+  }
+}
+
+function holdScoreboardScroll(y) {
+  if (scoreboardScrollHold) cancelAnimationFrame(scoreboardScrollHold.frame);
+  if (y < window.innerHeight / 2) {
+    scoreboardScrollHold = null;
+    return;
+  }
+  const startedAt = performance.now();
+  const hold = { frame: 0 };
+  const check = () => {
+    if (scoreboardScrollHold !== hold) return;
+    const now = performance.now();
+    if (lastScrollInputAt >= startedAt || now - startedAt > SCROLL_HOLD_MS) {
+      scoreboardScrollHold = null;
+      return;
+    }
+    if (y - window.scrollY > window.innerHeight / 2) window.scrollTo(0, y);
+    hold.frame = requestAnimationFrame(check);
+  };
+  scoreboardScrollHold = hold;
+  hold.frame = requestAnimationFrame(check);
 }
 
 function renderLiveSlate(data, order = null) {
@@ -2741,6 +2777,7 @@ function boot() {
   wireTabs();
   wireSportPicker();
   wireGameDetails();
+  wireScrollInputTracking();
   document.addEventListener("visibilitychange", refreshVisibleView);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) syncScoreboardPreferences(true);
