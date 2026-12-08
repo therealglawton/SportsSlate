@@ -29,7 +29,9 @@ These fix bugs that only showed up on iPhone: the page jumped to the top of Live
 - **No `:has()` rules on cards that refresh.** Use a class set in JavaScript instead, as
   `.live-now-card-footer-spot-only` does.
 - **Scroll position is saved and restored around refreshes** (`captureScoreboardScroll`,
-  `restoreScoreboardScroll`, `holdScoreboardScroll`), for the sport tabs as well as Live Now.
+  `restoreScoreboardScroll`), for the sport tabs as well as Live Now. Don't add a timer that
+  keeps scrolling the reader back after a refresh: iPhone's tap-the-status-bar scroll to the top
+  sends no touch events, so it can't tell that apart from a jump and undoes the reader's tap.
 
 ## Live Now game order
 
