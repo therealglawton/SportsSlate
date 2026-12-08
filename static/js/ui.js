@@ -2438,12 +2438,22 @@ function renderLiveSlate(data, order = null) {
     weekday: "short", month: "short", day: "numeric",
   });
   const footballSlate = new Map();
+  let previousUpcomingDate;
   for (const game of cards) {
     if (groupHeadings.has(game)) {
       const section = document.createElement("h2");
       section.className = "favorites-slate-heading";
       section.textContent = groupHeadings.get(game);
+      section.dataset.favoritesHeading = "section:" + section.textContent;
       content.appendChild(section);
+    }
+    if (isFavorites && game.state === "pre" && game.date !== previousUpcomingDate) {
+      const dateHeading = document.createElement("h3");
+      dateHeading.className = "favorites-slate-date";
+      dateHeading.dataset.favoritesHeading = "date:" + game.date;
+      dateHeading.textContent = resultDateFormat.format(new Date(game.date + "T12:00:00"));
+      content.appendChild(dateHeading);
+      previousUpcomingDate = game.date;
     }
     const inProgress = game.state === "in";
     const finished = game.state === "post";
@@ -2547,14 +2557,14 @@ function renderLiveSlate(data, order = null) {
 // to the top in compact view, so cards already on screen are kept and only what changed
 // (scores, clocks, ball spots) is updated. Games that start or end are added or removed.
 function updateLiveSlateCards(board, content) {
-  const current = new Map([...board.children]
-    .filter(card => card.dataset.liveGame)
-    .map(card => [card.dataset.liveGame, card]));
+  const key = node => node.dataset?.liveGame || node.dataset?.favoritesHeading;
+  const current = new Map([...board.children].filter(node => key(node)).map(node => [key(node), node]));
   const next = [...content.childNodes].map(node => {
-    const card = node.dataset?.liveGame ? current.get(node.dataset.liveGame) : null;
-    if (!card) return node;
-    current.delete(node.dataset.liveGame);
-    return morphElement(card, node);
+    const nodeKey = key(node);
+    const previous = current.get(nodeKey);
+    if (!previous) return node;
+    current.delete(nodeKey);
+    return morphElement(previous, node);
   });
   for (const child of [...board.childNodes]) {
     if (!next.includes(child)) child.remove();

@@ -675,6 +675,13 @@ html.cfb #thrillGroup {
   color: var(--text);
 }
 
+.favorites-slate-date {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
 /* Mobile CBB: keep selects, hide label text + clear button */
 @media (max-width: 768px) {
   #controlsInline {

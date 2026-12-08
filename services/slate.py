@@ -293,7 +293,7 @@ def _sort_live(cards: list[dict]) -> list[dict]:
 def _upcoming_window(
     sports: list[Sport], selected_date: date, now: datetime, eligible,
     today_cards: list[dict], stale: set[Sport], unavailable: set[Sport],
-    *, fill_from_future: bool = True,
+    *, limit: int | None = UPCOMING_LIMIT,
 ) -> list[dict]:
     lookahead = min(LOOKAHEAD_DAYS, (date.max - selected_date).days)
     end_date = selected_date + timedelta(days=lookahead)
@@ -307,10 +307,7 @@ def _upcoming_window(
         ]
 
     upcoming = scheduled(today_cards)
-    if upcoming and not fill_from_future:
-        unique = {(card["sport"], card["id"]): card for card in upcoming}
-        return sorted(unique.values(), key=lambda card: _start_time(card["start"]))
-    if len(upcoming) < UPCOMING_LIMIT and lookahead:
+    if lookahead and (limit is None or len(upcoming) < limit):
         start_date = selected_date + timedelta(days=1)
         # These college feeds can truncate a month, so load them one day at a time.
         daily_sports = [sport for sport in sports if sport in ("cfb", "cbb")]
@@ -325,9 +322,10 @@ def _upcoming_window(
             if not daily_sports:
                 break
             day = selected_date + timedelta(days=offset)
-            earlier = {(card["sport"], card["id"]) for card in upcoming if card["date"] < day.isoformat()}
-            if len(earlier) >= UPCOMING_LIMIT:
-                break
+            if limit is not None:
+                earlier = {(card["sport"], card["id"]) for card in upcoming if card["date"] < day.isoformat()}
+                if len(earlier) >= limit:
+                    break
             later, later_stale, later_unavailable = _load(daily_sports, day.strftime("%Y%m%d"), day)
             upcoming.extend(scheduled(later))
             stale.update(later_stale)
@@ -335,7 +333,7 @@ def _upcoming_window(
             daily_sports = [sport for sport in daily_sports if sport not in later_unavailable]
 
     unique = {(card["sport"], card["id"]): card for card in upcoming}
-    return sorted(unique.values(), key=lambda card: _start_time(card["start"]))[:UPCOMING_LIMIT]
+    return sorted(unique.values(), key=lambda card: _start_time(card["start"]))[:limit]
 
 
 def get_favorites_slate(
@@ -368,7 +366,7 @@ def get_favorites_slate(
         key=lambda card: (card["date"], card["start"] or ""), reverse=True,
     )
     upcoming = _upcoming_window(
-        sports, today, now, eligible, today_cards, stale, unavailable, fill_from_future=False,
+        sports, today, now, eligible, today_cards, stale, unavailable, limit=None,
     )
     if saved_games:
         dates: dict[date, dict[Sport, set[str]]] = {}
@@ -395,7 +393,7 @@ def get_favorites_slate(
                          for card in cards + [item for item in saved if item["state"] == state]}.values())
 
         live = merge(live, "in")
-        upcoming = sorted(merge(upcoming, "pre"), key=lambda card: _start_time(card["start"]) or now)
+        upcoming = sorted(merge(upcoming, "pre"), key=lambda card: (card["date"], _start_time(card["start"]) or now))
         results = sorted(merge(results, "post"), key=lambda card: (card["date"], card["start"] or ""), reverse=True)
     return {
         "live": live, "upcoming": upcoming, "results": results, "lookahead_days": LOOKAHEAD_DAYS,

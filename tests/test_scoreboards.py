@@ -1052,15 +1052,20 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual(data["live"], [])
         self.assertEqual(data["upcoming"], [])
 
-    def test_favorites_keep_all_remaining_games_today_without_loading_later_dates(self):
+    def test_favorites_keep_all_remaining_games_today_and_look_ahead(self):
         now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
-        events = [game(str(index), "pre") for index in range(8)]
-        with patch.object(slate, "_scoreboard", side_effect=[
-            Snapshot({"events": events}, 123), Snapshot({"events": []}, 123),
-        ]) as provider:
+        today = [game(str(index), "pre") for index in range(8)]
+        tomorrow = game("tomorrow", "pre", "2025-11-16T19:00:00Z")
+        final_day = game("final-day", "pre", "2025-11-22T19:00:00Z")
+
+        def scoreboard(_sport, date_key):
+            events = {"20251115": today, "20251116": [tomorrow], "20251122": [final_day]}
+            return Snapshot({"events": events.get(date_key, [])}, 123)
+
+        with patch.object(slate, "_scoreboard", side_effect=scoreboard):
             data = slate.get_favorites_slate([("cbb", "")], now=now)
-        self.assertEqual(len(data["upcoming"]), 8)
-        self.assertEqual(provider.call_args_list, [call("cbb", "20251115"), call("cbb", "20251114")])
+        self.assertEqual([event["id"] for event in data["upcoming"]],
+                         [str(index) for index in range(8)] + ["tomorrow", "final-day"])
 
     def test_college_basketball_and_football_use_daily_lookahead_queries(self):
         def scoreboard(_sport, date_key):
