@@ -2547,9 +2547,58 @@ function renderLiveSlate(data, order = null) {
     content.appendChild(card);
   }
   previousFootballSlate = footballSlate;
-  board.replaceChildren(content);
+  updateLiveSlateCards(board, content);
   board.style.display = cards.length ? "grid" : "block";
   restoreGameDetailsFocus(focusKey);
+}
+
+// Live Now refreshes every few seconds. Replacing every card each time made iOS Safari jump
+// to the top in compact view, so cards already on screen are kept and only what changed
+// (scores, clocks, ball spots) is updated. Games that start or end are added or removed.
+function updateLiveSlateCards(board, content) {
+  const current = new Map([...board.children]
+    .filter(card => card.dataset.liveGame)
+    .map(card => [card.dataset.liveGame, card]));
+  const next = [...content.childNodes].map(node => {
+    const card = node.dataset?.liveGame ? current.get(node.dataset.liveGame) : null;
+    if (!card) return node;
+    current.delete(node.dataset.liveGame);
+    return morphElement(card, node);
+  });
+  for (const child of [...board.childNodes]) {
+    if (!next.includes(child)) child.remove();
+  }
+  next.forEach((node, index) => {
+    if (board.childNodes[index] !== node) board.insertBefore(node, board.childNodes[index] || null);
+  });
+}
+
+// Make `from` match `to`, keeping elements that are the same kind. The card's tap button
+// is always swapped so its click handler carries the latest game.
+function morphElement(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName
+      || from.classList?.contains("game-card-details-trigger")) {
+    from.replaceWith(to);
+    return to;
+  }
+  if (from.nodeType !== Node.ELEMENT_NODE) {
+    if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
+    return from;
+  }
+  for (const { name } of [...from.attributes]) {
+    if (!to.hasAttribute(name)) from.removeAttribute(name);
+  }
+  for (const { name, value } of [...to.attributes]) {
+    if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+  }
+  const fromChildren = [...from.childNodes];
+  const toChildren = [...to.childNodes];
+  toChildren.forEach((child, index) => {
+    if (index < fromChildren.length) morphElement(fromChildren[index], child);
+    else from.appendChild(child);
+  });
+  for (const extra of fromChildren.slice(toChildren.length)) extra.remove();
+  return from;
 }
 
 function slateStatus(data) {
