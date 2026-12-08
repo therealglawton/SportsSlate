@@ -2456,8 +2456,9 @@ function renderLiveSlate(data, order = null) {
     }
     const inProgress = game.state === "in";
     const finished = game.state === "post";
-    const card = document.createElement("button");
-    card.type = "button";
+    // Like the sport tabs, the card is a plain block with a full-card button laid over it.
+    // With the whole card as a <button>, iOS Safari jumped to the top on every refresh.
+    const card = document.createElement("article");
     card.className = "game-card live-now-card " + (inProgress ? "live" : finished ? "final" : "upcoming");
     card.dataset.liveGame = game.sport + ":" + game.id;
     const isFootball = game.sport === "nfl" || game.sport === "cfb";
@@ -2471,11 +2472,16 @@ function renderLiveSlate(data, order = null) {
       detailsGame = keepFootballSituation(detailsGame, previousFootballSlate.get(key));
       footballSlate.set(key, detailsGame);
     }
-    const opensDetails = bindGameDetails(card, game.sport, game.date, detailsGame);
-    if (!opensDetails) {
-      card.addEventListener("click", () => {
+    if (!addGameDetailsTrigger(card, game.sport, game.date, detailsGame)) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "game-card-details-trigger";
+      open.setAttribute("aria-label", "Open " + SPORT_LABELS[game.sport] + " scoreboard for " + gameDetailsTitle(detailsGame));
+      open.addEventListener("click", () => {
         setSport(game.sport, game.sport === "pga" && inProgress ? "" : game.date, { allowHidden: isFavorites });
       });
+      card.classList.add("has-game-details");
+      card.appendChild(open);
     }
 
     const header = document.createElement("span");
@@ -2520,6 +2526,9 @@ function renderLiveSlate(data, order = null) {
     if (game.network || ballPosition) {
       const footer = document.createElement("span");
       footer.className = "live-now-card-footer";
+      // A class instead of a CSS :has() rule: iOS Safari re-evaluates :has() whenever the
+      // cards are replaced, and that rule arrived with the Live Now jump-to-top bug.
+      if (!game.network) footer.classList.add("live-now-card-footer-spot-only");
       if (game.network) {
         const network = document.createElement("span");
         network.className = "live-now-network";

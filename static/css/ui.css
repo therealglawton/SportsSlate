@@ -1654,6 +1654,7 @@ a.game-details-team-identity:focus-visible {
 
 .live-now-card {
   min-width: 0;
+  font-size: 14px;
   color: var(--text);
   text-align: left;
 }
@@ -1900,7 +1901,7 @@ html:not(.expanded-game-cards) .live-now-football .football-possession {
 }
 
 .live-now-ball-position,
-html.expanded-game-cards .live-now-card-footer:not(:has(.live-now-network)) {
+html.expanded-game-cards .live-now-card-footer-spot-only {
   display: none;
 }
 
