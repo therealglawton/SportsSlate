@@ -27,10 +27,13 @@
       <h1 class="page-title">Today’s Sports Slate</h1>
       <form id="directorySearch" class="scoreboard-search" action="/explore" role="search">
         <div class="directory-search-field">
-          <span class="directory-search-icon" aria-hidden="true"></span>
           <input id="directoryQuery" name="q" type="search" placeholder="Teams and players"
                  aria-label="Search teams and players" maxlength="80" autocomplete="off"
                  role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="directorySuggestions">
+          <span class="directory-search-prompt" aria-hidden="true">
+            <span class="directory-search-icon"></span>
+            <span class="directory-search-placeholder">Teams and players</span>
+          </span>
         </div>
         <div id="directoryPopover" class="directory-popover" hidden>
           <div id="directorySuggestions" role="listbox" aria-label="Search suggestions" hidden></div>

@@ -41,6 +41,34 @@
 .directory-search-field input::placeholder { color: var(--muted); opacity: 1; }
 .directory-search-field input:focus-visible { outline: 2px solid #315d9d; outline-offset: 1px; }
 
+.directory-search-placeholder { display: none; }
+
+@media (max-width: 850px) {
+  .scoreboard-search input:placeholder-shown:not(:focus)::placeholder { color: transparent; }
+
+  .scoreboard-search input:placeholder-shown:not(:focus) + .directory-search-prompt {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    pointer-events: none;
+  }
+
+  .scoreboard-search input:placeholder-shown:not(:focus) + .directory-search-prompt .directory-search-icon {
+    position: relative;
+    inset: auto;
+    flex: none;
+  }
+
+  .scoreboard-search input:placeholder-shown:not(:focus) + .directory-search-prompt .directory-search-placeholder {
+    display: block;
+    color: var(--muted);
+    font-size: 14px;
+  }
+}
+
 .directory-popover {
   position: absolute;
   inset-inline-start: 0;
@@ -176,4 +204,7 @@
 
 @media (pointer: coarse) {
   .directory-search-field input { font-size: 16px; }
+  .scoreboard-search input:placeholder-shown:not(:focus) + .directory-search-prompt .directory-search-placeholder {
+    font-size: 16px;
+  }
 }
