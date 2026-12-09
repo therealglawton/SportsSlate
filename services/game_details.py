@@ -27,9 +27,12 @@ def _fetch_espn_summary(sport: GameSport, event_id: str) -> dict:
     return response.json()
 
 
+def _summary_competition(payload: dict) -> dict:
+    return ((payload.get("header") or {}).get("competitions") or [{}])[0] or {}
+
+
 def _summary_game_status(payload: dict) -> dict:
-    header = ((payload.get("header") or {}).get("competitions") or [{}])[0] or {}
-    return header.get("status") or {}
+    return _summary_competition(payload).get("status") or {}
 
 
 def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> dict:
@@ -48,6 +51,17 @@ def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> di
     period = status.get("period")
     if sport in {"cbb", "nba"} and state == "in" and isinstance(period, int):
         summary["basketball_situation"] = basketball_situation(payload, sport, period, side_by_id)
+    if sport == "nba" and state == "in":
+        competition = _summary_competition(payload)
+        if competition.get("timeoutsAvailable") is not False:
+            timeouts = {}
+            for competitor in competition.get("competitors") or []:
+                side = side_by_id.get(str(competitor.get("id")))
+                remaining = competitor.get("timeoutsRemaining")
+                if side in ("away", "home") and type(remaining) is int and 0 <= remaining <= 7:
+                    timeouts[side] = remaining
+            if timeouts:
+                summary["timeouts_remaining"] = timeouts
     return summary
 
 
@@ -256,7 +270,11 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
         side_by_id = {game[f"{side}_team_id"]: side for side in ("away", "home") if game[f"{side}_team_id"]}
         try:
             summary = get_game_summary(sport, event_id, state, side_by_id)
-            response.update(summary.data, summary_stale=summary.stale)
+            details = dict(summary.data)
+            timeouts = details.pop("timeouts_remaining", {})
+            if state == "in" and timeouts and not summary.stale:
+                game["timeouts_remaining"] = {**game.get("timeouts_remaining", {}), **timeouts}
+            response.update(details, summary_stale=summary.stale)
             if state != "in":
                 response["win_probability"] = None
         except (requests.RequestException, TypeError, ValueError, AttributeError) as exc:
