@@ -53,6 +53,12 @@ SCHEMA = (
         label TEXT NOT NULL,
         PRIMARY KEY (google_sub, sport, event_id)
     )""",
+    # A sign-in identity (Google sub or "apple:" sub) linked to an account created by another
+    # provider, because both shared the same verified email.
+    """CREATE TABLE IF NOT EXISTS sports_slate_identities (
+        identity TEXT PRIMARY KEY,
+        google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub)
+    )""",
 )
 
 
@@ -63,6 +69,7 @@ APPLE_EMAIL_FALLBACK = "Apple ID"
 ACCOUNT_TABLES = (
     "sports_slate_sessions", "sports_slate_ios_codes", "sports_slate_favorites",
     "sports_slate_preferences", "sports_slate_favorite_games", "sports_slate_apple_tokens",
+    "sports_slate_identities",
 )
 
 
@@ -101,23 +108,23 @@ class AccountStore:
                     conn.execute(text(statement))
             self._schema_ready = True
 
-    def start_session(self, google_sub: str, email: str | None, previous_token: str | None) -> str:
+    def start_session(self, identity: str, email: str | None, previous_token: str | None) -> str:
         self._ensure_schema()
         with self.engine.begin() as conn:
-            self._save_account(conn, google_sub, email)
-            return self._insert_session(conn, google_sub, previous_token)
+            account_id = self._save_account(conn, identity, email)
+            return self._insert_session(conn, account_id, previous_token)
 
     def create_ios_code(self, google_sub: str, email: str, challenge: str) -> str:
         self._ensure_schema()
         code = secrets.token_urlsafe(32)
         now = int(time.time())
         with self.engine.begin() as conn:
-            self._save_account(conn, google_sub, email)
+            account_id = self._save_account(conn, google_sub, email)
             conn.execute(text("DELETE FROM sports_slate_ios_codes WHERE expires_at <= :now"), {"now": now})
             conn.execute(text("""
                 INSERT INTO sports_slate_ios_codes (code_hash, google_sub, challenge, expires_at)
                 VALUES (:code, :sub, :challenge, :expires)
-            """), {"code": token_hash(code), "sub": google_sub,
+            """), {"code": token_hash(code), "sub": account_id,
                    "challenge": challenge, "expires": now + IOS_CODE_LIFETIME})
         return code
 
@@ -136,17 +143,45 @@ class AccountStore:
             return self._insert_session(conn, google_sub, previous_token)
 
     @staticmethod
-    def _save_account(conn, google_sub: str, email: str | None):
+    def _linked_account(conn, identity: str) -> str | None:
+        return conn.execute(text("""
+            SELECT google_sub FROM sports_slate_identities WHERE identity = :identity
+        """), {"identity": identity}).scalar_one_or_none()
+
+    @classmethod
+    def _save_account(cls, conn, identity: str, email: str | None) -> str:
+        """Find or create the account for a sign-in identity and return its id.
+
+        A new identity whose verified email matches an existing account (say, Sign in with Apple
+        after Google with the same address) is linked to that account instead of starting a new one.
+        Callers pass an email only when the provider verified it."""
+        linked = cls._linked_account(conn, identity)
+        if linked is not None:
+            return linked
+        exists = conn.execute(text("SELECT 1 FROM sports_slate_accounts WHERE google_sub = :sub"),
+                              {"sub": identity}).first() is not None
+        if not exists and email and "@" in email:
+            match = conn.execute(text("""
+                SELECT google_sub FROM sports_slate_accounts
+                WHERE lower(email) = lower(:email) ORDER BY google_sub LIMIT 1
+            """), {"email": email}).scalar_one_or_none()
+            if match is not None:
+                conn.execute(text("""
+                    INSERT INTO sports_slate_identities (identity, google_sub) VALUES (:identity, :sub)
+                """), {"identity": identity, "sub": match})
+                return match
         # Apple shares the email only on the first sign-in, so keep the saved one when it's absent.
         update = "DO UPDATE SET email = excluded.email" if email else "DO NOTHING"
         conn.execute(text(f"""
             INSERT INTO sports_slate_accounts (google_sub, email) VALUES (:sub, :email)
             ON CONFLICT (google_sub) {update}
-        """), {"sub": google_sub, "email": email or APPLE_EMAIL_FALLBACK})
+        """), {"sub": identity, "email": email or APPLE_EMAIL_FALLBACK})
+        return identity
 
-    def save_apple_token(self, account_id: str, refresh_token: str):
+    def save_apple_token(self, identity: str, refresh_token: str):
         self._ensure_schema()
         with self.engine.begin() as conn:
+            account_id = self._linked_account(conn, identity) or identity
             conn.execute(text("""
                 INSERT INTO sports_slate_apple_tokens (google_sub, refresh_token) VALUES (:sub, :token)
                 ON CONFLICT (google_sub) DO UPDATE SET refresh_token = excluded.refresh_token
@@ -189,7 +224,13 @@ class AccountStore:
                 JOIN sports_slate_accounts AS accounts ON accounts.google_sub = sessions.google_sub
                 WHERE sessions.token_hash = :token AND sessions.expires_at > :now
             """), {"token": token_hash(token), "now": int(time.time())}).mappings().one_or_none()
-        return dict(account) if account is not None else None
+            if account is None:
+                return None
+            linked = conn.execute(text("""
+                SELECT identity FROM sports_slate_identities WHERE google_sub = :sub
+            """), {"sub": account["google_sub"]}).scalars().all()
+        providers = {sign_in_provider(account["google_sub"]), *map(sign_in_provider, linked)}
+        return {**account, "providers": sorted(providers)}
 
     def end_session(self, token: str):
         self._ensure_schema()

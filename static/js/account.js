@@ -107,7 +107,11 @@
     identity.hidden = !user;
     identity.textContent = email;
     profileEmail.textContent = email;
-    if (profileProvider) profileProvider.textContent = user?.provider === "apple" ? "Apple" : "Google";
+    if (profileProvider) {
+      const names = { apple: "Apple", google: "Google" };
+      const providers = user?.providers?.length ? user.providers : [user?.provider === "apple" ? "apple" : "google"];
+      profileProvider.textContent = providers.map((provider) => names[provider] || provider).join(" and ");
+    }
     initial.textContent = email.slice(0, 1).toUpperCase();
     initial.hidden = !email;
     glyph.hidden = Boolean(email);

@@ -41,7 +41,7 @@ class AccountTests(unittest.TestCase):
         with TestClient(self.app, base_url=self.origin, cookies={self.cookie: session_token}) as new_client:
             session = new_client.get("/session")
             self.assertEqual(session.json(), {"user": {"email": "fan@example.com", "id": token_hash("google-123"),
-                                                      "provider": "google"}})
+                                                      "provider": "google", "providers": ["google"]}})
             self.assertEqual(session.headers["cache-control"], "no-store")
         self.assertEqual(self.client.post("/logout", headers={"Origin": "https://other.test"}).status_code, 403)
         self.assertEqual(self.client.post("/logout", headers={"Origin": self.origin}).status_code, 200)
@@ -156,7 +156,8 @@ class AccountTests(unittest.TestCase):
             apple.verify.assert_awaited_with("a.b.c", "n" * 43)
             user = phone.get("/session").json()["user"]
             self.assertEqual(user, {"email": "relay@privaterelay.appleid.com",
-                                    "id": token_hash("apple:001234.abcd"), "provider": "apple"})
+                                    "id": token_hash("apple:001234.abcd"), "provider": "apple",
+                                    "providers": ["apple"]})
 
             # Apple sends the email only the first time; later sign-ins keep the saved one.
             apple.verify.return_value = {"sub": "001234.abcd", "email": None}
@@ -173,6 +174,53 @@ class AccountTests(unittest.TestCase):
             self.assertNotIn(self.cookie, phone.cookies)
         with TestClient(self.app, base_url=self.origin) as phone:
             self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 404)
+
+    def test_apple_sign_in_with_a_matching_verified_email_joins_the_google_account(self):
+        google = self.store.start_session("google-123", "Fan@Example.com", None)
+        self.store.set_favorite("google-123", "nhl", "1", "Devils", True)
+        self.store.start_session("google-456", "other@example.com", None)
+        apple = AsyncMock(spec=AppleSignIn)
+        apple.verify.return_value = {"sub": "001234.abcd", "email": "fan@example.com"}
+        apple.refresh_token.return_value = "apple-refresh"
+        app = create_account_app(self.origin, "client", "secret", "temporary-secret", self.store, apple)
+        sign_in = {"identity_token": "a.b.c", "authorization_code": "c0de.1", "nonce": "n" * 43}
+        headers = {"Origin": self.origin}
+
+        with TestClient(app, base_url=self.origin) as phone:
+            self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 204)
+            user = phone.get("/session").json()["user"]
+            self.assertEqual(user, {"email": "Fan@Example.com", "id": token_hash("google-123"),
+                                    "provider": "google", "providers": ["apple", "google"]})
+            self.assertEqual(phone.get("/favorites").json()["favorites"][0]["label"], "Devils")
+            # Later Apple sign-ins, which carry no email, still reach the same account.
+            apple.verify.return_value = {"sub": "001234.abcd", "email": None}
+            self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 204)
+            self.assertEqual(phone.get("/session").json()["user"]["id"], token_hash("google-123"))
+
+            # Deleting the shared account removes it for both sign-ins and revokes Apple's token.
+            self.assertEqual(phone.post("/delete", headers=headers).status_code, 200)
+            apple.revoke.assert_awaited_once_with("apple-refresh")
+        with TestClient(self.app, base_url=self.origin, cookies={self.cookie: google}) as browser:
+            self.assertEqual(browser.get("/session").json(), {"user": None})
+        with TestClient(app, base_url=self.origin) as phone:
+            self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 204)
+            self.assertEqual(phone.get("/session").json()["user"]["id"], token_hash("apple:001234.abcd"))
+        self.assertEqual(self.store.list_favorites("google-123"), [])
+
+    def test_google_sign_in_joins_an_apple_account_only_when_the_email_was_shared(self):
+        self.store.start_session("apple:001", "fan@example.com", None)
+        self.store.start_session("apple:002", None, None)
+        with patch.object(StarletteOAuth2App, "authorize_access_token", new_callable=AsyncMock) as exchange:
+            exchange.return_value = {"userinfo": {"sub": "google-123", "email": "fan@example.com",
+                                                  "email_verified": True}}
+            self.client.get("/callback", follow_redirects=False)
+            self.assertEqual(self.client.get("/session").json()["user"]["id"], token_hash("apple:001"))
+            self.client.post("/logout", headers={"Origin": self.origin})
+            # The "Apple ID" placeholder saved when Apple hides the email never matches anyone.
+            exchange.return_value = {"userinfo": {"sub": "google-789", "email": "Apple ID",
+                                                  "email_verified": True}}
+            self.client.get("/callback", follow_redirects=False)
+            self.assertEqual(self.client.get("/session").json()["user"]["id"], token_hash("google-789"))
 
     def test_favorites_persist_between_sessions_and_are_scoped_to_the_account_and_sport(self):
         college_team = {"sport": "cfb", "team_id": "130", "label": "Michigan Wolverines", "saved": True}

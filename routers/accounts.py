@@ -216,6 +216,7 @@ def create_account_app(
         user = {
             "email": account["email"], "id": token_hash(account["google_sub"]),
             "provider": sign_in_provider(account["google_sub"]),
+            "providers": account["providers"],
         } if account else None
         return JSONResponse({"user": user}, headers=PRIVATE_HEADERS)
 
