@@ -2144,7 +2144,7 @@ html:not(.expanded-game-cards) .live-now-football .live-now-ball-position {
   font-variant-numeric: tabular-nums;
 }
 
-.game-card > a:has(> .matchup-scoreboard) {
+.game-card > .matchup-scoreboard-link {
   color: inherit;
   text-decoration: none;
 }

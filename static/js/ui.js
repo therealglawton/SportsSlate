@@ -1192,7 +1192,6 @@ function renderCards(games) {
   const isCollegeBasketball = state.sport === "cbb";
   const isVolleyball = state.sport === "wvb";
   const showsLiveScoreboard = state.sport === "nba" || HOCKEY_SPORTS.has(state.sport) || isVolleyball;
-  board.innerHTML = "";
 
   if (!games.length) {
     const sportLabel = SPORT_LABELS[state.sport];
@@ -1208,16 +1207,19 @@ function renderCards(games) {
     ? new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" })
     : null;
   let previousDay = null;
+  const content = document.createDocumentFragment();
   for (const g of games) {
     if (nflDayFormat && g.game_date !== previousDay) {
       const heading = document.createElement("h2");
       heading.className = "nfl-week-day";
+      heading.dataset.scoreboardHeading = g.game_date || "tbd";
       heading.textContent = g.game_date ? nflDayFormat.format(new Date(g.game_date + "T12:00:00")) : "Date TBD";
-      board.appendChild(heading);
+      content.appendChild(heading);
       previousDay = g.game_date;
     }
     const card = document.createElement("article");
     card.className = "game-card";
+    if (g.event_id) card.dataset.scoreboardGame = state.sport + ":" + g.event_id;
     addGameDetailsTrigger(card, state.sport, g.game_date || date, g);
 
     // Default game state classes (used by your existing CSS)
@@ -1249,7 +1251,7 @@ function renderCards(games) {
     if (isFootball && !futureMode && stateCls === "live") {
       renderFootballLiveCard(card, g);
       appendExpandedGameFacts(card, g, state.sport);
-      board.appendChild(card);
+      content.appendChild(card);
       continue;
     }
 
@@ -1291,7 +1293,7 @@ function renderCards(games) {
         appendExpandedGameFacts(card, g, state.sport);
         card.appendChild(meta);
 
-        board.appendChild(card);
+        content.appendChild(card);
         continue;
       }
 
@@ -1321,7 +1323,7 @@ function renderCards(games) {
       appendExpandedGameFacts(card, g, state.sport);
       card.appendChild(meta);
 
-      board.appendChild(card);
+      content.appendChild(card);
       continue;
     }
 
@@ -1365,9 +1367,10 @@ function renderCards(games) {
     appendExpandedGameFacts(card, g, state.sport);
     card.appendChild(footer);
 
-    board.appendChild(card);
+    content.appendChild(card);
   }
 
+  updateScoreboardCards(board, content);
   board.style.display = "grid";
   restoreGameDetailsFocus(focusKey);
 
@@ -1695,7 +1698,6 @@ function renderMlbCards(games) {
   if (shouldShowDemoLiveCard() && !sorted.some((g) => g.state === "in")) {
     sorted.unshift(demoLiveMlbGame());
   }
-  board.innerHTML = "";
 
   if (!sorted.length) {
     board.innerHTML = `<div class="muted">No MLB games for this date.</div>`;
@@ -1706,9 +1708,11 @@ function renderMlbCards(games) {
     return;
   }
 
+  const content = document.createDocumentFragment();
   for (const g of sorted) {
     const card = document.createElement("div");
     card.className = "game-card";
+    if (g.id) card.dataset.scoreboardGame = "mlb:" + g.id;
 
     const isFinal = isMlbCompletedFinal(g);
     const isPostponed = isMlbPostponedGame(g);
@@ -1755,6 +1759,7 @@ function renderMlbCards(games) {
       link.href = href;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
+      link.className = "matchup-scoreboard-link";
       link.appendChild(matchup);
       card.appendChild(link);
     } else {
@@ -1905,9 +1910,10 @@ function renderMlbCards(games) {
     footer.appendChild(stateText);
     card.appendChild(footer);
 
-    board.appendChild(card);
+    content.appendChild(card);
   }
 
+  updateScoreboardCards(board, content);
   board.style.display = "grid";
   restoreGameDetailsFocus(focusKey);
 
@@ -2048,7 +2054,8 @@ function applyFilters(games) {
 function updateCountLine(shown, total) {
   const el = $("countLine");
   if (!el) return;
-  el.textContent = `Showing ${shown} of ${total} games`;
+  const message = `Showing ${shown} of ${total} games`;
+  if (el.textContent !== message) el.textContent = message;
 }
 
 function nflWeekStatusOrder(game) {
@@ -2355,12 +2362,10 @@ function heldLiveSlateOrder(data, scrollOrder) {
   return order;
 }
 
-// Live Now cards carry data-live-game; sport tab cards carry their details button's key.
-const SCOREBOARD_CARD_ANCHORS = "[data-live-game], [data-game-details-key]";
-const scoreboardCardKey = (card) => card.dataset.liveGame || card.dataset.gameDetailsKey;
+const SCOREBOARD_CARD_ANCHORS = "[data-live-game], [data-scoreboard-game]";
+const scoreboardCardKey = (card) => card.dataset.liveGame || card.dataset.scoreboardGame;
 
-// A silent refresh rebuilds the cards, which lets iOS Safari snap the page back to the top.
-// Remember where the reader was so the same games stay in view after new scores arrive.
+// Keep the visible games anchored if a score update changes card heights or game order.
 function captureScoreboardScroll() {
   const board = $("cardBoard");
   if (!board || !window.scrollY || board.getBoundingClientRect().top > 0) return null;
@@ -2563,16 +2568,21 @@ function renderLiveSlate(data, order = null) {
     content.appendChild(card);
   }
   previousFootballSlate = footballSlate;
-  updateLiveSlateCards(board, content);
+  updateScoreboardCards(board, content);
   board.style.display = cards.length ? "grid" : "block";
   restoreGameDetailsFocus(focusKey);
 }
 
-// Live Now refreshes every few seconds. Replacing every card each time made iOS Safari jump
-// to the top in compact view, so cards already on screen are kept and only what changed
-// (scores, clocks, ball spots) is updated. Games that start or end are added or removed.
-function updateLiveSlateCards(board, content) {
-  const key = node => node.dataset?.liveGame || node.dataset?.favoritesHeading;
+// Keep existing cards mounted while updating their scores and clocks. Clearing the board
+// during a refresh can collapse the scrollable area and make iOS Safari jump to the top.
+function updateScoreboardCards(board, content) {
+  const key = node => {
+    if (!node.dataset) return undefined;
+    const game = scoreboardCardKey(node);
+    if (game) return "game:" + game;
+    const heading = node.dataset.favoritesHeading || node.dataset.scoreboardHeading;
+    return heading ? "heading:" + heading : undefined;
+  };
   const current = new Map([...board.children].filter(node => key(node)).map(node => [key(node), node]));
   const next = [...content.childNodes].map(node => {
     const nodeKey = key(node);

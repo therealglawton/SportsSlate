@@ -21,9 +21,9 @@ class ExploreTests(unittest.TestCase):
             "team": {"id": "10", "displayName": "Yankees"},
             "season": {"displayName": "2026", "name": "Off Season"},
             "requestedSeason": {"displayName": "2026", "name": "Regular Season"},
-            "results": {"stats": {"categories": [{"displayName": "Batting", "stats": [
-                {"displayName": "Runs", "displayValue": "0"},
-                {"displayName": "Unknown", "displayValue": "--"},
+            "results": {"stats": {"categories": [{"name": "batting", "displayName": "Batting", "stats": [
+                {"name": "runs", "displayName": "Runs", "displayValue": "0"},
+                {"name": "homeRuns", "displayName": "Home Runs", "displayValue": "--"},
             ]}]}},
         }
         with patch.object(explore, "_feed", return_value=data) as feed:
@@ -34,7 +34,36 @@ class ExploreTests(unittest.TestCase):
         self.assertIn('aria-current="page">Stats', response.text)
         self.assertIn("Regular Season", response.text)
         self.assertIn("<dd>0</dd>", response.text)
-        self.assertNotIn("Unknown", response.text)
+        self.assertNotIn("Home Runs", response.text)
+
+    def test_basketball_team_stats_show_only_key_metrics(self):
+        def stat(name, label, value):
+            return {"name": name, "displayName": label, "displayValue": value}
+
+        data = {
+            "team": {"id": "2378", "displayName": "UMBC Retrievers"},
+            "results": {"stats": {"categories": [
+                {"name": "general", "stats": [
+                    stat("avgRebounds", "Rebounds Per Game", "36.4"),
+                    stat("gamesStarted", "Games Started", "0"),
+                    stat("avgMinutes", "Minutes Per Game", "200.0"),
+                    stat("totalRebounds", "Rebounds", "437"),
+                    stat("rebounds", "Rebounds", "437"),
+                ]},
+                {"name": "offensive", "stats": [
+                    stat("avgPoints", "Points Per Game", "67.8"),
+                    stat("freeThrowPct", "Free Throw Percentage", "74.3"),
+                ]},
+            ]}},
+        }
+        with patch.object(explore, "_feed", return_value=data):
+            response = self.client.get("/teams/cbb/2378?tab=stats")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Rebounds Per Game", response.text)
+        self.assertIn("<dd>67.8</dd>", response.text)
+        self.assertIn("<dd>74.3%</dd>", response.text)
+        for omitted in ("Games Started", "Minutes Per Game", "437"):
+            self.assertNotIn(omitted, response.text)
 
     def test_rankings_page_shows_the_selected_college_poll_and_team_links(self):
         team = {"id": "61", "location": "Georgia", "name": "Bulldogs",

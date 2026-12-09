@@ -193,17 +193,71 @@ def _event(sport: ExploreSport, team_id: str, event: dict) -> dict | None:
     }
 
 
-def _team_stat_groups(data: dict) -> list[dict]:
+# ESPN's team response also contains fields intended for individual players.
+_BASKETBALL_TEAM_STATS = {
+    "Scoring and shooting": (
+        ("offensive", ("avgPoints", "fieldGoalPct", "threePointFieldGoalPct", "freeThrowPct")),
+    ),
+    "Rebounding and ball movement": (
+        ("general", ("avgRebounds",)),
+        ("offensive", ("avgAssists", "avgTurnovers")),
+    ),
+    "Defense": (("defensive", ("avgSteals", "avgBlocks")),),
+}
+_FOOTBALL_TEAM_STATS = {
+    "Offense": (
+        ("scoring", ("totalPointsPerGame",)),
+        ("passing", ("passingYardsPerGame", "completionPct", "passingTouchdowns")),
+        ("rushing", ("rushingYardsPerGame", "yardsPerRushAttempt", "rushingTouchdowns")),
+    ),
+    "Defense and turnovers": (
+        ("defensive", ("sacks", "tacklesForLoss")),
+        ("defensiveInterceptions", ("interceptions",)),
+        ("miscellaneous", ("turnOverDifferential",)),
+    ),
+    "Special teams": (("kicking", ("fieldGoalsMade", "fieldGoalPct")),),
+}
+_HOCKEY_TEAM_STATS = {
+    "Offense": (("offensive", ("goals", "shotsTotal", "powerPlayGoals", "faceoffPercent")),),
+    "Defense and goaltending": (("defensive", ("avgGoalsAgainst", "savePct")),),
+}
+_TEAM_STATS = {
+    "cbb": _BASKETBALL_TEAM_STATS,
+    "nba": _BASKETBALL_TEAM_STATS,
+    "cfb": _FOOTBALL_TEAM_STATS,
+    "nfl": _FOOTBALL_TEAM_STATS,
+    "nhl": _HOCKEY_TEAM_STATS,
+    "mch": _HOCKEY_TEAM_STATS,
+    "mlb": {
+        "Batting": (("batting", ("runs", "homeRuns", "avg", "onBasePct", "slugAvg", "OPS", "stolenBases")),),
+        "Pitching": (("pitching", ("ERA", "WHIP", "strikeouts", "saves")),),
+        "Fielding": (("fielding", ("fieldingPct", "errors")),),
+    },
+}
+
+
+def _team_stat_groups(sport: ExploreSport, data: dict) -> list[dict]:
+    categories = ((data.get("results") or {}).get("stats") or {}).get("categories") or []
+    stats_by_category = {
+        category.get("name"): {stat.get("name"): stat for stat in category.get("stats") or []}
+        for category in categories
+    }
     groups = []
-    for category in ((data.get("results") or {}).get("stats") or {}).get("categories") or []:
+    for name, selections in _TEAM_STATS.get(sport, {}).items():
         items = []
-        for stat in category.get("stats") or []:
-            label = stat.get("displayName") or stat.get("shortDisplayName")
-            value = stat.get("displayValue")
-            if label and value not in (None, "", "--", "—"):
+        for category, keys in selections:
+            stats = stats_by_category.get(category, {})
+            for key in keys:
+                stat = stats.get(key, {})
+                label = stat.get("displayName") or stat.get("shortDisplayName")
+                value = stat.get("displayValue")
+                if not label or value in (None, "", "--", "—"):
+                    continue
+                if sport in ("cbb", "nba") and key.endswith("Pct"):
+                    value = f"{str(value).rstrip('%')}%"
                 items.append({"label": label, "value": value, "description": stat.get("description")})
         if items:
-            groups.append({"name": category.get("displayName") or category.get("name") or "Team stats", "items": items})
+            groups.append({"name": name, "items": items})
     return groups
 
 
@@ -247,7 +301,7 @@ def get_team(sport: ExploreSport, team_id: str, view: str) -> dict | None:
     if view == "roster":
         return {"team": team, "season": season.get("displayName"), "groups": _roster_groups(data.get("athletes") or [])}
     if view == "stats":
-        groups = _team_stat_groups(data)
+        groups = _team_stat_groups(sport, data)
         if groups:
             season = data.get("requestedSeason") or season
             return {"team": team, "season": season.get("displayName"), "season_type": season.get("name"),
