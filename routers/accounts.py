@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import secrets
@@ -16,7 +17,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
 from services.accounts import APPLE_PREFIX, AccountStore, SESSION_LIFETIME, sign_in_provider, token_hash
+from services.apple_push import ApplePush
 from services.apple_sign_in import AppleSignIn, AppleSignInError
+from services.game_alerts import GameAlertWatcher
 from services.slate import SPORTS, Sport
 
 
@@ -36,6 +39,23 @@ class AppleNativeSignIn(BaseModel):
     identity_token: str = Field(max_length=8192, pattern=r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
     authorization_code: str = Field(max_length=1024, pattern=r"^[A-Za-z0-9._-]+$")
     nonce: str = Field(pattern=IOS_TOKEN_PATTERN)
+
+
+class AlertSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: StrictBool
+    close: StrictBool
+    final: StrictBool
+
+
+class PushDevice(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{64,200}$")
+    environment: Literal["production", "development"] = "production"
+
+
+class LogoutRequest(BaseModel):
+    device_token: str | None = Field(default=None, pattern=r"^[0-9a-f]{64,200}$")
 
 
 class FavoriteChange(BaseModel):
@@ -68,7 +88,7 @@ class PreferenceChange(BaseModel):
 
 def create_account_app(
     origin: str, client_id: str, client_secret: str, oauth_secret: str, store: AccountStore,
-    apple: AppleSignIn | None = None,
+    apple: AppleSignIn | None = None, push: ApplePush | None = None,
 ) -> FastAPI:
     account_app = FastAPI(openapi_url=None)
     secure = origin.startswith("https://")
@@ -293,11 +313,47 @@ def create_account_app(
         return JSONResponse({"sport": change.sport, "team_id": change.team_id, "label": label,
                              "saved": change.saved}, headers=PRIVATE_HEADERS)
 
+    @account_app.get("/alerts")
+    def alert_settings(request: Request):
+        google_sub = require_matching_account(request)
+        try:
+            settings = store.get_alert_settings(google_sub)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not load alert settings (%s)", type(exc).__name__)
+            raise HTTPException(503, "Alerts are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        return JSONResponse({**settings, "available": push is not None}, headers=PRIVATE_HEADERS)
+
+    @account_app.put("/alerts")
+    def change_alert_settings(request: Request, change: AlertSettings):
+        check_origin(request)
+        google_sub = require_matching_account(request)
+        try:
+            settings = store.set_alert_settings(google_sub, change.model_dump())
+        except SQLAlchemyError as exc:
+            logger.warning("Could not save alert settings (%s)", type(exc).__name__)
+            raise HTTPException(503, "Could not save your alerts", headers=PRIVATE_HEADERS) from exc
+        return JSONResponse({**settings, "available": push is not None}, headers=PRIVATE_HEADERS)
+
+    @account_app.post("/push/devices")
+    def register_push_device(request: Request, device: PushDevice):
+        """The iPhone app registers its notification token for the signed-in account."""
+        check_origin(request)
+        google_sub = require_account(request)
+        try:
+            store.register_device(google_sub, device.token, device.environment)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not save push device (%s)", type(exc).__name__)
+            raise HTTPException(503, "Could not turn on alerts", headers=PRIVATE_HEADERS) from exc
+        return Response(status_code=204, headers=PRIVATE_HEADERS)
+
     @account_app.post("/logout")
-    def logout(request: Request):
+    def logout(request: Request, body: LogoutRequest | None = None):
         check_origin(request)
         try:
             if token := request.cookies.get(session_cookie):
+                if body and body.device_token and (account := store.current_account(token)):
+                    # Stop this iPhone's alerts for the account it is signing out of.
+                    store.remove_device(body.device_token, account["google_sub"])
                 store.end_session(token)
         except SQLAlchemyError as exc:
             logger.warning("Could not revoke account session (%s)", type(exc).__name__)
@@ -345,5 +401,29 @@ def configure_accounts(app: FastAPI) -> bool:
             apple = AppleSignIn(bundle_id, team_id, key_id, private_key.replace("\\n", "\n"))
         except (JoseError, ValueError) as exc:
             logger.warning("Invalid Sign in with Apple configuration (%s)", type(exc).__name__)
-    app.mount("/api/account", create_account_app(origin, client_id, client_secret, oauth_secret, store, apple))
+    push = None
+    push_settings = [os.getenv(name, "").strip() for name in (
+        "APPLE_BUNDLE_ID", "APPLE_TEAM_ID", "APNS_KEY_ID", "APNS_PRIVATE_KEY",
+    )]
+    if all(push_settings):
+        bundle_id, team_id, key_id, private_key = push_settings
+        try:
+            push = ApplePush(team_id, key_id, private_key.replace("\\n", "\n"), bundle_id)
+        except (JoseError, ValueError) as exc:
+            logger.warning("Invalid push notification configuration (%s)", type(exc).__name__)
+    app.mount("/api/account", create_account_app(origin, client_id, client_secret, oauth_secret, store, apple, push))
+    if push is not None and os.getenv("GAME_ALERTS", "on").strip().lower() != "off":
+        watcher = GameAlertWatcher(store, push)
+        tasks = []
+
+        async def start_game_alerts():
+            tasks.append(asyncio.create_task(watcher.run_forever()))
+
+        async def stop_game_alerts():
+            for task in tasks:
+                task.cancel()
+            await push.close()
+
+        app.add_event_handler("startup", start_game_alerts)
+        app.add_event_handler("shutdown", stop_game_alerts)
     return True

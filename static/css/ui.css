@@ -295,6 +295,39 @@ body {
   overflow-wrap: anywhere;
 }
 
+.account-alerts {
+  margin: 20px 0 0;
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.account-alerts legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.account-alerts p {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.account-alerts label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+
+.account-alerts input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
 .account-delete {
   margin-top: 20px;
   padding-top: 14px;

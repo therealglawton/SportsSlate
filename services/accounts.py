@@ -59,7 +59,33 @@ SCHEMA = (
         identity TEXT PRIMARY KEY,
         google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub)
     )""",
+    # iPhones that asked for game alerts. environment is "development" for Xcode builds and
+    # "production" for TestFlight and App Store builds; Apple sends them through different servers.
+    """CREATE TABLE IF NOT EXISTS sports_slate_push_devices (
+        device_token TEXT PRIMARY KEY,
+        google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
+        environment TEXT NOT NULL,
+        updated_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sports_slate_alert_settings (
+        google_sub TEXT PRIMARY KEY REFERENCES sports_slate_accounts (google_sub),
+        game_start INTEGER NOT NULL,
+        close_game INTEGER NOT NULL,
+        final_score INTEGER NOT NULL
+    )""",
+    # One row per alert sent, so each alert goes out once even with several server workers.
+    # google_sub is empty for the marker that a game was seen live.
+    """CREATE TABLE IF NOT EXISTS sports_slate_alerts_sent (
+        sport TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        google_sub TEXT NOT NULL,
+        sent_at BIGINT NOT NULL,
+        PRIMARY KEY (sport, event_id, kind, google_sub)
+    )""",
 )
+ALERT_KINDS = {"start": "game_start", "close": "close_game", "final": "final_score"}
+ALERT_RETENTION = 3 * 24 * 60 * 60
 
 
 # Accounts are keyed by the sign-in provider's subject. The column is named for Google, which
@@ -69,7 +95,8 @@ APPLE_EMAIL_FALLBACK = "Apple ID"
 ACCOUNT_TABLES = (
     "sports_slate_sessions", "sports_slate_ios_codes", "sports_slate_favorites",
     "sports_slate_preferences", "sports_slate_favorite_games", "sports_slate_apple_tokens",
-    "sports_slate_identities",
+    "sports_slate_identities", "sports_slate_push_devices", "sports_slate_alert_settings",
+    "sports_slate_alerts_sent",
 )
 
 
@@ -313,3 +340,100 @@ class AccountStore:
                     DELETE FROM sports_slate_favorites
                     WHERE google_sub = :sub AND sport = :sport AND team_id = :team_id
                 """), fields)
+
+    def get_alert_settings(self, google_sub: str) -> dict:
+        self._ensure_schema()
+        with self.engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT game_start, close_game, final_score FROM sports_slate_alert_settings
+                WHERE google_sub = :sub
+            """), {"sub": google_sub}).mappings().one_or_none()
+            devices = conn.execute(text("""
+                SELECT count(*) FROM sports_slate_push_devices WHERE google_sub = :sub
+            """), {"sub": google_sub}).scalar_one()
+        settings = {kind: bool(row[column]) if row else False for kind, column in ALERT_KINDS.items()}
+        return {**settings, "devices": devices}
+
+    def set_alert_settings(self, google_sub: str, settings: dict) -> dict:
+        self._ensure_schema()
+        values = {column: int(bool(settings.get(kind))) for kind, column in ALERT_KINDS.items()}
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO sports_slate_alert_settings (google_sub, game_start, close_game, final_score)
+                VALUES (:sub, :game_start, :close_game, :final_score)
+                ON CONFLICT (google_sub) DO UPDATE SET game_start = excluded.game_start,
+                    close_game = excluded.close_game, final_score = excluded.final_score
+            """), {"sub": google_sub, **values})
+        return self.get_alert_settings(google_sub)
+
+    def register_device(self, google_sub: str, device_token: str, environment: str):
+        """Send this iPhone's alerts to the signed-in account, moving it from any other account."""
+        self._ensure_schema()
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO sports_slate_push_devices (device_token, google_sub, environment, updated_at)
+                VALUES (:token, :sub, :environment, :now)
+                ON CONFLICT (device_token) DO UPDATE SET google_sub = excluded.google_sub,
+                    environment = excluded.environment, updated_at = excluded.updated_at
+            """), {"token": device_token, "sub": google_sub, "environment": environment, "now": int(time.time())})
+
+    def remove_device(self, device_token: str, google_sub: str | None = None):
+        self._ensure_schema()
+        condition = " AND google_sub = :sub" if google_sub is not None else ""
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM sports_slate_push_devices WHERE device_token = :token" + condition),
+                         {"token": device_token, "sub": google_sub})
+
+    def alert_audience(self) -> list[dict]:
+        """Accounts with at least one alert turned on and an iPhone to send it to."""
+        self._ensure_schema()
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT settings.google_sub, settings.game_start, settings.close_game, settings.final_score,
+                       devices.device_token, devices.environment
+                FROM sports_slate_alert_settings AS settings
+                JOIN sports_slate_push_devices AS devices ON devices.google_sub = settings.google_sub
+                WHERE settings.game_start = 1 OR settings.close_game = 1 OR settings.final_score = 1
+            """)).mappings().all()
+            audience: dict[str, dict] = {}
+            for row in rows:
+                entry = audience.setdefault(row["google_sub"], {
+                    "account": row["google_sub"], "devices": [], "teams": set(), "games": set(),
+                    "kinds": {kind for kind, column in ALERT_KINDS.items() if row[column]},
+                })
+                entry["devices"].append((row["device_token"], row["environment"]))
+            if not audience:
+                return []
+            for sub, sport, team_id in conn.execute(text("""
+                SELECT google_sub, sport, team_id FROM sports_slate_favorites WHERE team_id <> ''
+            """)):
+                if sub in audience:
+                    audience[sub]["teams"].add((sport, team_id))
+            for sub, sport, event_id in conn.execute(text("""
+                SELECT google_sub, sport, event_id FROM sports_slate_favorite_games
+            """)):
+                if sub in audience:
+                    audience[sub]["games"].add((sport, event_id))
+        return [entry for entry in audience.values() if entry["teams"] or entry["games"]]
+
+    def claim_alert(self, sport: str, event_id: str, kind: str, google_sub: str = "") -> bool:
+        """Record an alert; False if it was already recorded, so it's never sent twice."""
+        self._ensure_schema()
+        now = int(time.time())
+        with self.engine.begin() as conn:
+            inserted = conn.execute(text("""
+                INSERT INTO sports_slate_alerts_sent (sport, event_id, kind, google_sub, sent_at)
+                VALUES (:sport, :event, :kind, :sub, :now)
+                ON CONFLICT (sport, event_id, kind, google_sub) DO NOTHING
+            """), {"sport": sport, "event": event_id, "kind": kind, "sub": google_sub, "now": now}).rowcount
+            conn.execute(text("DELETE FROM sports_slate_alerts_sent WHERE sent_at < :cutoff"),
+                         {"cutoff": now - ALERT_RETENTION})
+        return inserted == 1
+
+    def alert_claimed(self, sport: str, event_id: str, kind: str, google_sub: str = "") -> bool:
+        self._ensure_schema()
+        with self.engine.connect() as conn:
+            return conn.execute(text("""
+                SELECT 1 FROM sports_slate_alerts_sent
+                WHERE sport = :sport AND event_id = :event AND kind = :kind AND google_sub = :sub
+            """), {"sport": sport, "event": event_id, "kind": kind, "sub": google_sub}).first() is not None

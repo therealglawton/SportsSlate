@@ -80,6 +80,14 @@
         <div><dt>Email</dt><dd id="accountProfileEmail"></dd></div>
         <div><dt>Sign-in method</dt><dd id="accountProfileProvider">Google</dd></div>
       </dl>
+      <fieldset id="accountAlerts" class="account-alerts" hidden>
+        <legend>Game alerts</legend>
+        <p>Notifications on this iPhone for your favorite teams and saved games.</p>
+        <label><input id="accountAlertStart" type="checkbox" data-alert="start"> Game starting soon</label>
+        <label><input id="accountAlertClose" type="checkbox" data-alert="close"> Close game late</label>
+        <label><input id="accountAlertFinal" type="checkbox" data-alert="final"> Final score</label>
+        <p id="accountAlertsStatus" class="account-status" role="status"></p>
+      </fieldset>
       <div class="account-delete">
         <button id="accountDelete" class="account-delete-start" type="button">Delete account</button>
         <div id="accountDeleteConfirm" class="account-delete-confirm" hidden>

@@ -20,7 +20,10 @@ struct ScoreboardWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(Self.disableZoomScript)
         configuration.userContentController.addUserScript(Self.nativeAppMarker)
+        configuration.userContentController.addUserScript(PushNotifications.shared.deviceScript())
+        configuration.userContentController.add(PushNotifications.shared, name: PushNotifications.handlerName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        PushNotifications.shared.webView = webView
         webView.navigationDelegate = context.coordinator
         Self.lockZoom(webView)
         webView.allowsBackForwardNavigationGestures = true

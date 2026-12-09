@@ -19,8 +19,12 @@
   const deleteCancel = document.getElementById("accountDeleteCancel");
   const deleteFinal = document.getElementById("accountDeleteConfirmButton");
   const deleteStatus = document.getElementById("accountDeleteStatus");
+  const alertsSection = document.getElementById("accountAlerts");
+  const alertBoxes = alertsSection ? [...alertsSection.querySelectorAll("input[data-alert]")] : [];
+  const alertsStatus = document.getElementById("accountAlertsStatus");
   // The iPhone app offers Sign in with Apple and Google on its own sign-in screen.
   const inNativeApp = document.documentElement?.dataset?.nativeApp === "ios";
+  const pushBridge = globalThis.webkit?.messageHandlers?.sportsSlatePush;
   let currentUser = null;
   let needsRetry = false;
 
@@ -58,11 +62,103 @@
     if (confirming) deleteCancel.focus({ preventScroll: true });
   }
 
+  // The iPhone app keeps its notification token on the page (dataset.pushDevice) and
+  // announces new ones with a "sportsslate:push" event.
+  function pushDevice() {
+    const token = document.documentElement?.dataset?.pushDevice;
+    return token ? { token, environment: document.documentElement.dataset.pushEnvironment || "production" } : null;
+  }
+
+  async function registerPushDevice(device = pushDevice()) {
+    if (!device || !currentUser) return;
+    try {
+      await fetch("/api/account/push/devices", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(device),
+      });
+    } catch {
+      // The app registers again the next time it opens.
+    }
+  }
+
+  function askForPushPermission() {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => finish("unavailable"), 20000);
+      function finish(result) {
+        clearTimeout(timer);
+        document.removeEventListener("sportsslate:push", onPush);
+        resolve(result);
+      }
+      function onPush(event) {
+        finish(event.detail?.status === "granted" ? "granted" : "denied");
+      }
+      document.addEventListener("sportsslate:push", onPush);
+      try {
+        pushBridge.postMessage("request");
+      } catch {
+        finish("unavailable");
+      }
+    });
+  }
+
+  document.addEventListener("sportsslate:push", (event) => {
+    const { status: pushStatus, token, environment } = event.detail || {};
+    if (pushStatus === "granted" && token) registerPushDevice({ token, environment: environment || "production" });
+  });
+
+  function setAlertBoxes(settings) {
+    for (const box of alertBoxes) box.checked = Boolean(settings?.[box.dataset.alert]);
+  }
+
+  async function loadAlerts() {
+    if (!alertsSection || !inNativeApp || !pushBridge || !currentUser) return;
+    try {
+      const response = await fetch("/api/account/alerts", {
+        cache: "no-store", headers: { "X-SportsSlate-Account": currentUser.id },
+      });
+      if (!response.ok) throw new Error("Could not load alerts");
+      const settings = await response.json();
+      if (!settings.available) return;
+      setAlertBoxes(settings);
+      alertsSection.hidden = false;
+    } catch {
+      alertsSection.hidden = true;
+    }
+  }
+
+  for (const box of alertBoxes) {
+    box.addEventListener("change", async () => {
+      alertsStatus.textContent = "";
+      for (const other of alertBoxes) other.disabled = true;
+      try {
+        if (box.checked && (await askForPushPermission()) !== "granted") {
+          box.checked = false;
+          alertsStatus.textContent = "Notifications are off for SportsSlate. Turn them on in iPhone Settings › Notifications › SportsSlate.";
+          return;
+        }
+        const settings = Object.fromEntries(alertBoxes.map((item) => [item.dataset.alert, item.checked]));
+        const response = await fetch("/api/account/alerts", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-SportsSlate-Account": currentUser?.id || "" },
+          body: JSON.stringify(settings),
+        });
+        if (!response.ok) throw new Error("Could not save alerts");
+        setAlertBoxes(await response.json());
+      } catch {
+        box.checked = !box.checked;
+        alertsStatus.textContent = "Your alerts weren’t saved. Please try again.";
+      } finally {
+        for (const other of alertBoxes) other.disabled = false;
+      }
+    });
+  }
+
   profileAction.addEventListener("click", () => {
     setMenuOpen(false);
     setDeleteConfirming(false);
     if (deleteStatus) deleteStatus.textContent = "";
+    if (alertsStatus) alertsStatus.textContent = "";
     profile.showModal();
+    loadAlerts();
   });
   profile.addEventListener("close", () => toggle.focus({ preventScroll: true }));
 
@@ -121,6 +217,7 @@
     profileAction.hidden = signOut.hidden = !user;
     if (typeof setFavoritesAccount === "function") setFavoritesAccount(user);
     if (typeof setScoreboardPreferencesAccount === "function") setScoreboardPreferencesAccount(user);
+    if (user && inNativeApp) registerPushDevice();
   }
 
   async function loadSession(message = "") {
@@ -158,7 +255,11 @@
     signOut.disabled = true;
     status.textContent = "";
     try {
-      const response = await fetch("/api/account/logout", { method: "POST" });
+      const device = inNativeApp ? pushDevice() : null;
+      const response = await fetch("/api/account/logout", device ? {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_token: device.token }),
+      } : { method: "POST" });
       if (!response.ok) throw new Error("Could not sign out");
       renderSession(await response.json());
       setMenuOpen(false, true);

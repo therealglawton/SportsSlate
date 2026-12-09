@@ -729,3 +729,79 @@ test("deleting an account asks first, then signs out everywhere on this page", a
   assert.equal(elements.accountAction.textContent, "Sign in");
   assert.equal(elements.accountStatus.textContent, "Your account was deleted.");
 });
+
+test("game alerts in the iPhone app ask for notification permission before saving", async () => {
+  const session = { user: { email: "fan@example.com", id: "abc123", provider: "google" } };
+  const requests = [];
+  const documentListeners = {};
+  let permission = "denied";
+  function element(isHidden = false) {
+    return {
+      hidden: isHidden,
+      listeners: {},
+      attrs: {},
+      addEventListener(name, callback) { this.listeners[name] = callback; },
+      setAttribute(name, value) { this.attrs[name] = value; },
+      focus() {},
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    };
+  }
+  const boxes = ["start", "close", "final"].map((kind) => ({ ...element(), checked: false, dataset: { alert: kind } }));
+  const elements = Object.fromEntries([
+    "accountBar", "accountToggle", "accountGlyph", "accountProfile", "accountProfileEmail",
+    "accountStatus", "accountProfileProvider", "accountAlertsStatus",
+  ].map((id) => [id, element()]));
+  for (const id of ["accountMenu", "accountInitial", "accountIdentity", "accountAction", "accountSignOut",
+    "accountProfileAction"]) elements[id] = element(true);
+  elements.accountAlerts = { ...element(true), querySelectorAll: () => boxes };
+  const dataset = { nativeApp: "ios", pushDevice: "ab".repeat(32), pushEnvironment: "production" };
+  const document = {
+    getElementById: (id) => elements[id],
+    addEventListener(name, callback) { (documentListeners[name] ||= []).push(callback); },
+    removeEventListener(name, callback) {
+      documentListeners[name] = (documentListeners[name] || []).filter((item) => item !== callback);
+    },
+    documentElement: { dataset },
+  };
+  const saved = { start: false, close: false, final: false };
+  await vm.runInNewContext(account, {
+    URL, setTimeout, clearTimeout, document,
+    webkit: { messageHandlers: { sportsSlatePush: { postMessage() {
+      queueMicrotask(() => {
+        for (const listener of [...(documentListeners["sportsslate:push"] || [])]) {
+          listener({ detail: { status: permission, token: permission === "granted" ? "cd".repeat(32) : "" } });
+        }
+      });
+    } } } },
+    window: { location: { href: "https://sports-slate.test/ui", assign() {} } },
+    fetch: async (path, options = {}) => {
+      requests.push([path, options.method || "GET", options.body]);
+      if (path === "/api/account/alerts" && options.method === "PUT") Object.assign(saved, JSON.parse(options.body));
+      const body = path === "/api/account/alerts" ? { ...saved, devices: 1, available: true } : session;
+      return { ok: true, json: async () => body };
+    },
+  });
+
+  // Signing in registers this iPhone's saved token with the account.
+  assert.equal(JSON.stringify(requests.find(([path]) => path === "/api/account/push/devices")),
+    JSON.stringify(["/api/account/push/devices", "POST", JSON.stringify({ token: "ab".repeat(32), environment: "production" })]));
+
+  elements.accountProfileAction.listeners.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(elements.accountAlerts.hidden, false);
+
+  boxes[0].checked = true;
+  await boxes[0].listeners.change();
+  assert.equal(boxes[0].checked, false);
+  assert.match(elements.accountAlertsStatus.textContent, /iPhone Settings/);
+  assert.equal(requests.some(([path, method]) => path === "/api/account/alerts" && method === "PUT"), false);
+
+  permission = "granted";
+  boxes[2].checked = true;
+  await boxes[2].listeners.change();
+  assert.equal(JSON.stringify(saved), JSON.stringify({ start: false, close: false, final: true }));
+  assert.equal(boxes[2].checked, true);
+  assert.equal(requests.filter(([path]) => path === "/api/account/push/devices").at(-1)[2],
+    JSON.stringify({ token: "cd".repeat(32), environment: "production" }));
+});

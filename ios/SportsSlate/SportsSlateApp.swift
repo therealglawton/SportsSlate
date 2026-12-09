@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct SportsSlateApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         WindowGroup {
             ScoreboardView(startURL: Self.startURL)
