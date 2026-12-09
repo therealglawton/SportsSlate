@@ -189,6 +189,16 @@ class AlertEndpointTests(unittest.TestCase):
         with TestClient(client.app, base_url=self.origin) as guest:
             self.assertEqual(guest.post("/push/devices", headers=origin, json={"token": DEVICE}).status_code, 401)
 
+    def test_test_alert_goes_to_the_accounts_iphones_and_is_rate_limited(self):
+        client = self.client()
+        headers = {"Origin": self.origin, "X-SportsSlate-Account": token_hash("fan")}
+        self.push.send.return_value = "sent"
+        self.assertEqual(client.post("/alerts/test", headers={"X-SportsSlate-Account": token_hash("fan")}).status_code, 403)
+        client.post("/push/devices", headers={"Origin": self.origin}, json={"token": DEVICE})
+        self.assertEqual(client.post("/alerts/test", headers=headers).json(), {"devices": 1, "sent": 1})
+        self.assertEqual(self.push.send.await_args.args[:2], (DEVICE, "production"))
+        self.assertEqual(client.post("/alerts/test", headers=headers).status_code, 429)
+
     def test_plain_sign_out_still_works_and_alerts_report_when_push_is_off(self):
         client = self.client(push=False)
         self.assertFalse(client.get("/alerts", headers={"X-SportsSlate-Account": token_hash("fan")}).json()["available"])

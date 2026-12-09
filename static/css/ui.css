@@ -328,6 +328,10 @@ body {
   margin: 0;
 }
 
+.account-alert-test {
+  margin: 6px 0 4px;
+}
+
 .account-delete {
   margin-top: 20px;
   padding-top: 14px;

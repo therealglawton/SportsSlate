@@ -384,6 +384,13 @@ class AccountStore:
             conn.execute(text("DELETE FROM sports_slate_push_devices WHERE device_token = :token" + condition),
                          {"token": device_token, "sub": google_sub})
 
+    def list_devices(self, google_sub: str) -> list[tuple[str, str]]:
+        self._ensure_schema()
+        with self.engine.connect() as conn:
+            return [tuple(row) for row in conn.execute(text("""
+                SELECT device_token, environment FROM sports_slate_push_devices WHERE google_sub = :sub
+            """), {"sub": google_sub})]
+
     def alert_audience(self) -> list[dict]:
         """Accounts with at least one alert turned on and an iPhone to send it to."""
         self._ensure_schema()

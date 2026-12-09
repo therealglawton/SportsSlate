@@ -22,6 +22,7 @@
   const alertsSection = document.getElementById("accountAlerts");
   const alertBoxes = alertsSection ? [...alertsSection.querySelectorAll("input[data-alert]")] : [];
   const alertsStatus = document.getElementById("accountAlertsStatus");
+  const alertTest = document.getElementById("accountAlertTest");
   // The iPhone app offers Sign in with Apple and Google on its own sign-in screen.
   const inNativeApp = document.documentElement?.dataset?.nativeApp === "ios";
   const pushBridge = globalThis.webkit?.messageHandlers?.sportsSlatePush;
@@ -151,6 +152,32 @@
       }
     });
   }
+
+  alertTest?.addEventListener("click", async () => {
+    alertTest.disabled = true;
+    alertsStatus.textContent = "Sending…";
+    try {
+      if ((await askForPushPermission()) !== "granted") {
+        alertsStatus.textContent = "Notifications are off for SportsSlate. Turn them on in iPhone Settings › Notifications › SportsSlate.";
+        return;
+      }
+      const response = await fetch("/api/account/alerts/test", {
+        method: "POST", headers: { "X-SportsSlate-Account": currentUser?.id || "" },
+      });
+      if (response.status === 429) {
+        alertsStatus.textContent = "Wait a moment before sending another test.";
+        return;
+      }
+      if (!response.ok) throw new Error("Could not send test");
+      const { sent } = await response.json();
+      alertsStatus.textContent = sent ? "Test alert sent. It should arrive in a few seconds."
+        : "The test alert couldn’t be delivered. Please try again later.";
+    } catch {
+      alertsStatus.textContent = "The test alert couldn’t be sent. Please try again.";
+    } finally {
+      alertTest.disabled = false;
+    }
+  });
 
   profileAction.addEventListener("click", () => {
     setMenuOpen(false);

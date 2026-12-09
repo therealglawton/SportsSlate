@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import secrets
+import time
 from datetime import date as Date
 from typing import Literal
 from urllib.parse import urlencode, urlsplit
@@ -333,6 +334,35 @@ def create_account_app(
             logger.warning("Could not save alert settings (%s)", type(exc).__name__)
             raise HTTPException(503, "Could not save your alerts", headers=PRIVATE_HEADERS) from exc
         return JSONResponse({**settings, "available": push is not None}, headers=PRIVATE_HEADERS)
+
+    test_alerts_sent: dict[str, float] = {}
+
+    @account_app.post("/alerts/test")
+    async def send_test_alert(request: Request):
+        """Send a test notification to the signed-in account's iPhones."""
+        check_origin(request)
+        google_sub = require_matching_account(request)
+        if push is None:
+            raise HTTPException(404, "Alerts are not available", headers=PRIVATE_HEADERS)
+        now = time.monotonic()
+        if now - test_alerts_sent.get(google_sub, -60) < 30:
+            raise HTTPException(429, "Wait a moment before sending another test", headers=PRIVATE_HEADERS)
+        test_alerts_sent[google_sub] = now
+        try:
+            devices = await run_in_threadpool(store.list_devices, google_sub)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not load push devices (%s)", type(exc).__name__)
+            raise HTTPException(503, "Alerts are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        payload = {"aps": {"alert": {"title": "SportsSlate test alert",
+                                     "body": "Game alerts are working on this iPhone."}, "sound": "default"}}
+        sent = 0
+        for device_token, environment in devices:
+            result = await push.send(device_token, environment, payload)
+            if result == "sent":
+                sent += 1
+            elif result == "gone":
+                await run_in_threadpool(store.remove_device, device_token)
+        return JSONResponse({"devices": len(devices), "sent": sent}, headers=PRIVATE_HEADERS)
 
     @account_app.post("/push/devices")
     def register_push_device(request: Request, device: PushDevice):
