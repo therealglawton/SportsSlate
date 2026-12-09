@@ -733,9 +733,9 @@ function renderGameHeaderSituation(selection) {
     ? (ticking && sport !== "mlb" ? [period, game.display_clock].filter(Boolean) : [game.status_detail || "Live"])
     : ["at"];
   const basketball = liveScore && basketballSituation?.period === game.period ? basketballSituation : {};
-  const powerPlay = liveScore && sport === "nhl" ? game.power_play : null;
+  const powerPlaySide = liveScore && sport === "nhl" ? game.power_play?.side : null;
   const shotsOnGoal = liveScore ? game.shots_on_goal : null;
-  const key = JSON.stringify([centerLines, liveScore, basketball, game.timeouts_remaining, powerPlay, shotsOnGoal]);
+  const key = JSON.stringify([centerLines, liveScore, basketball, game.timeouts_remaining, powerPlaySide, shotsOnGoal]);
   if (selection.headerSituationKey !== key) {
     selection.headerSituationKey = key;
     center.classList.toggle("game-details-live-clock", liveScore);
@@ -770,10 +770,10 @@ function renderGameHeaderSituation(selection) {
         label.setAttribute("aria-label", shotsOnGoal[side] + " shots on goal");
         target.appendChild(label);
       }
-      if (powerPlay?.side === side) {
+      if (powerPlaySide === side) {
         const label = document.createElement("span");
         label.className = "matchup-power-play";
-        label.textContent = "Power play " + powerPlay.clock;
+        label.textContent = "Power play";
         target.appendChild(label);
       }
       for (const label of [Number.isInteger(stats.fouls) ? "Fouls: " + stats.fouls : "", stats.bonus]) {

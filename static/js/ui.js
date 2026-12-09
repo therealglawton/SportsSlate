@@ -902,8 +902,8 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
     if (game.status_state === "in" && game.power_play?.side === side) {
       const powerPlay = document.createElement("span");
       powerPlay.className = "matchup-power-play";
-      powerPlay.textContent = "PP " + game.power_play.clock;
-      powerPlay.setAttribute("aria-label", "Power play, " + game.power_play.clock + " remaining");
+      powerPlay.textContent = "PP";
+      powerPlay.setAttribute("aria-label", "Power play");
       team.appendChild(powerPlay);
     }
     row.appendChild(team);
