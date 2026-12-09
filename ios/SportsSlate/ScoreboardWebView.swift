@@ -17,8 +17,11 @@ struct ScoreboardWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView(frame: .zero)
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(Self.disableZoomScript)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        Self.lockZoom(webView)
         webView.allowsBackForwardNavigationGestures = true
         #if DEBUG
         webView.isInspectable = true
@@ -29,6 +32,34 @@ struct ScoreboardWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.scoreboard = self
+    }
+
+    /// The app should feel native, so pinch-to-zoom and double-tap-to-zoom are off.
+    /// Pages get a non-scalable viewport (which also removes WebKit's double-tap zoom)
+    /// and `touch-action: manipulation`; the scroll view's pinch gesture is disabled too.
+    /// This only affects the app: the website keeps normal zoom in Safari.
+    private static let disableZoomScript = WKUserScript(source: """
+        (function () {
+            var content = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover";
+            var meta = document.querySelector('meta[name="viewport"]');
+            if (!meta) {
+                meta = document.createElement("meta");
+                meta.name = "viewport";
+                (document.head || document.documentElement).appendChild(meta);
+            }
+            meta.setAttribute("content", content);
+            var style = document.createElement("style");
+            style.textContent = "html, body { touch-action: manipulation; }";
+            (document.head || document.documentElement).appendChild(style);
+        })();
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+
+    fileprivate static func lockZoom(_ webView: WKWebView) {
+        let scrollView = webView.scrollView
+        scrollView.minimumZoomScale = 1
+        scrollView.maximumZoomScale = 1
+        scrollView.bouncesZoom = false
+        scrollView.pinchGestureRecognizer?.isEnabled = false
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -92,6 +123,8 @@ struct ScoreboardWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // WebKit can recreate the pinch recognizer and zoom limits per page.
+            ScoreboardWebView.lockZoom(webView)
             scoreboard.loadState = .loaded
         }
 
