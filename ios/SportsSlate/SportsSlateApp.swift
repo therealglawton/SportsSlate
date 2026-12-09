@@ -26,14 +26,14 @@ private struct ScoreboardView: View {
 
     @State private var loadState: ScoreboardWebView.LoadState = .loading
     @State private var reloadCount = 0
-    @State private var showSignInError = false
+    @StateObject private var signIn = SignInModel()
     @State private var showSplash = true
     @State private var splashMinimumElapsed = false
 
     var body: some View {
         ZStack {
-            ScoreboardWebView(startURL: startURL, loadState: $loadState) {
-                showSignInError = true
+            ScoreboardWebView(startURL: startURL, loadState: $loadState) { webView in
+                signIn.request(from: webView, startURL: startURL)
             }
             .id(reloadCount)
             .opacity(loadState == .loaded ? 1 : 0)
@@ -76,7 +76,10 @@ private struct ScoreboardView: View {
             dismissSplashIfReady()
         }
         .onChange(of: loadState) { dismissSplashIfReady() }
-        .alert("Couldn’t sign in", isPresented: $showSignInError) {
+        .sheet(isPresented: $signIn.isPresented, onDismiss: signIn.sheetDismissed) {
+            SignInSheet(model: signIn)
+        }
+        .alert("Couldn’t sign in", isPresented: $signIn.showError) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Try signing in again.")

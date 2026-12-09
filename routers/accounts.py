@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
-from services.accounts import AccountStore, SESSION_LIFETIME, token_hash
+from services.accounts import APPLE_PREFIX, AccountStore, SESSION_LIFETIME, sign_in_provider, token_hash
+from services.apple_sign_in import AppleSignIn, AppleSignInError
 from services.slate import SPORTS, Sport
 
 
@@ -29,6 +30,12 @@ IOS_TOKEN_PATTERN = r"^[A-Za-z0-9_-]{43}$"
 class IOSCodeExchange(BaseModel):
     code: str = Field(pattern=IOS_TOKEN_PATTERN)
     verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")
+
+
+class AppleNativeSignIn(BaseModel):
+    identity_token: str = Field(max_length=8192, pattern=r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+    authorization_code: str = Field(max_length=1024, pattern=r"^[A-Za-z0-9._-]+$")
+    nonce: str = Field(pattern=IOS_TOKEN_PATTERN)
 
 
 class FavoriteChange(BaseModel):
@@ -61,6 +68,7 @@ class PreferenceChange(BaseModel):
 
 def create_account_app(
     origin: str, client_id: str, client_secret: str, oauth_secret: str, store: AccountStore,
+    apple: AppleSignIn | None = None,
 ) -> FastAPI:
     account_app = FastAPI(openapi_url=None)
     secure = origin.startswith("https://")
@@ -178,11 +186,54 @@ def create_account_app(
             raise HTTPException(401, "Sign in again to continue", headers=PRIVATE_HEADERS)
         return set_session_cookie(Response(status_code=204, headers=PRIVATE_HEADERS), session)
 
+    @account_app.post("/apple/native")
+    async def apple_native(request: Request, sign_in: AppleNativeSignIn):
+        """The iPhone app's native Sign in with Apple, posted from inside its web view."""
+        check_origin(request)
+        if apple is None:
+            raise HTTPException(404, "Sign in with Apple is not available", headers=PRIVATE_HEADERS)
+        try:
+            identity = await apple.verify(sign_in.identity_token, sign_in.nonce)
+        except AppleSignInError as exc:
+            logger.warning("Rejected Apple identity token (%s)", exc)
+            raise HTTPException(401, "Sign in again to continue", headers=PRIVATE_HEADERS) from exc
+        refresh_token = await apple.refresh_token(sign_in.authorization_code)
+        account_id = APPLE_PREFIX + identity["sub"]
+        try:
+            session = await run_in_threadpool(
+                store.start_session, account_id, identity["email"], request.cookies.get(session_cookie),
+            )
+            if refresh_token:
+                await run_in_threadpool(store.save_apple_token, account_id, refresh_token)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not start Apple account session (%s)", type(exc).__name__)
+            raise HTTPException(503, "Accounts are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        return set_session_cookie(Response(status_code=204, headers=PRIVATE_HEADERS), session)
+
     @account_app.get("/session")
     def session(request: Request):
         account = read_account(request)
-        user = {"email": account["email"], "id": token_hash(account["google_sub"])} if account else None
+        user = {
+            "email": account["email"], "id": token_hash(account["google_sub"]),
+            "provider": sign_in_provider(account["google_sub"]),
+        } if account else None
         return JSONResponse({"user": user}, headers=PRIVATE_HEADERS)
+
+    @account_app.post("/delete")
+    async def delete_account(request: Request):
+        """Permanently delete the signed-in account, its sessions, favorites and preferences."""
+        check_origin(request)
+        account_id = require_matching_account(request)
+        try:
+            apple_token = await run_in_threadpool(store.delete_account, account_id)
+        except SQLAlchemyError as exc:
+            logger.warning("Could not delete account (%s)", type(exc).__name__)
+            raise HTTPException(503, "Could not delete your account", headers=PRIVATE_HEADERS) from exc
+        if apple_token and apple is not None:
+            await apple.revoke(apple_token)
+        response = JSONResponse({"user": None}, headers=PRIVATE_HEADERS)
+        response.delete_cookie(session_cookie, secure=secure, httponly=True)
+        return response
 
     @account_app.get("/preferences")
     def preferences(request: Request):
@@ -282,5 +333,16 @@ def configure_accounts(app: FastAPI) -> bool:
     except (SQLAlchemyError, ValueError, ImportError) as exc:
         logger.warning("Invalid account configuration (%s)", type(exc).__name__)
         return False
-    app.mount("/api/account", create_account_app(origin, client_id, client_secret, oauth_secret, store))
+    apple = None
+    apple_settings = [os.getenv(name, "").strip() for name in (
+        "APPLE_BUNDLE_ID", "APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY",
+    )]
+    if all(apple_settings):
+        bundle_id, team_id, key_id, private_key = apple_settings
+        try:
+            # Hosting dashboards often store the .p8 key on one line with literal \n.
+            apple = AppleSignIn(bundle_id, team_id, key_id, private_key.replace("\\n", "\n"))
+        except (JoseError, ValueError) as exc:
+            logger.warning("Invalid Sign in with Apple configuration (%s)", type(exc).__name__)
+    app.mount("/api/account", create_account_app(origin, client_id, client_secret, oauth_secret, store, apple))
     return True

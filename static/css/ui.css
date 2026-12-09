@@ -295,6 +295,42 @@ body {
   overflow-wrap: anywhere;
 }
 
+.account-delete {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.account-delete p {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.account-delete .account-status {
+  padding: 8px 0 0;
+}
+
+.account-delete-start {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #b91c1c;
+  font-size: 14px;
+}
+
+.account-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.account-delete-final {
+  border-color: #b91c1c;
+  background: #b91c1c;
+  color: #fff;
+}
+
 .muted {
   color: var(--muted);
   font-size: 13px;

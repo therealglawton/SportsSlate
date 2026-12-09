@@ -41,6 +41,10 @@ SCHEMA = (
         value TEXT NOT NULL,
         PRIMARY KEY (google_sub, name)
     )""",
+    """CREATE TABLE IF NOT EXISTS sports_slate_apple_tokens (
+        google_sub TEXT PRIMARY KEY REFERENCES sports_slate_accounts (google_sub),
+        refresh_token TEXT NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS sports_slate_favorite_games (
         google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
         sport TEXT NOT NULL,
@@ -50,6 +54,20 @@ SCHEMA = (
         PRIMARY KEY (google_sub, sport, event_id)
     )""",
 )
+
+
+# Accounts are keyed by the sign-in provider's subject. The column is named for Google, which
+# came first; Apple accounts are stored with this prefix so the two can never collide.
+APPLE_PREFIX = "apple:"
+APPLE_EMAIL_FALLBACK = "Apple ID"
+ACCOUNT_TABLES = (
+    "sports_slate_sessions", "sports_slate_ios_codes", "sports_slate_favorites",
+    "sports_slate_preferences", "sports_slate_favorite_games", "sports_slate_apple_tokens",
+)
+
+
+def sign_in_provider(account_id: str) -> str:
+    return "apple" if account_id.startswith(APPLE_PREFIX) else "google"
 
 
 def token_hash(token: str) -> str:
@@ -83,7 +101,7 @@ class AccountStore:
                     conn.execute(text(statement))
             self._schema_ready = True
 
-    def start_session(self, google_sub: str, email: str, previous_token: str | None) -> str:
+    def start_session(self, google_sub: str, email: str | None, previous_token: str | None) -> str:
         self._ensure_schema()
         with self.engine.begin() as conn:
             self._save_account(conn, google_sub, email)
@@ -118,11 +136,34 @@ class AccountStore:
             return self._insert_session(conn, google_sub, previous_token)
 
     @staticmethod
-    def _save_account(conn, google_sub: str, email: str):
-        conn.execute(text("""
+    def _save_account(conn, google_sub: str, email: str | None):
+        # Apple shares the email only on the first sign-in, so keep the saved one when it's absent.
+        update = "DO UPDATE SET email = excluded.email" if email else "DO NOTHING"
+        conn.execute(text(f"""
             INSERT INTO sports_slate_accounts (google_sub, email) VALUES (:sub, :email)
-            ON CONFLICT (google_sub) DO UPDATE SET email = excluded.email
-        """), {"sub": google_sub, "email": email})
+            ON CONFLICT (google_sub) {update}
+        """), {"sub": google_sub, "email": email or APPLE_EMAIL_FALLBACK})
+
+    def save_apple_token(self, account_id: str, refresh_token: str):
+        self._ensure_schema()
+        with self.engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO sports_slate_apple_tokens (google_sub, refresh_token) VALUES (:sub, :token)
+                ON CONFLICT (google_sub) DO UPDATE SET refresh_token = excluded.refresh_token
+            """), {"sub": account_id, "token": refresh_token})
+
+    def delete_account(self, account_id: str) -> str | None:
+        """Delete the account and everything saved with it. Returns its Apple refresh token, if any,
+        so the caller can revoke it with Apple."""
+        self._ensure_schema()
+        with self.engine.begin() as conn:
+            apple_token = conn.execute(text("""
+                SELECT refresh_token FROM sports_slate_apple_tokens WHERE google_sub = :sub
+            """), {"sub": account_id}).scalar_one_or_none()
+            for table in ACCOUNT_TABLES:
+                conn.execute(text(f"DELETE FROM {table} WHERE google_sub = :sub"), {"sub": account_id})
+            conn.execute(text("DELETE FROM sports_slate_accounts WHERE google_sub = :sub"), {"sub": account_id})
+        return apple_token
 
     @staticmethod
     def _insert_session(conn, google_sub: str, previous_token: str | None) -> str:

@@ -13,6 +13,15 @@
   const profile = document.getElementById("accountProfile");
   const profileEmail = document.getElementById("accountProfileEmail");
   const status = document.getElementById("accountStatus");
+  const profileProvider = document.getElementById("accountProfileProvider");
+  const deleteStart = document.getElementById("accountDelete");
+  const deleteConfirm = document.getElementById("accountDeleteConfirm");
+  const deleteCancel = document.getElementById("accountDeleteCancel");
+  const deleteFinal = document.getElementById("accountDeleteConfirmButton");
+  const deleteStatus = document.getElementById("accountDeleteStatus");
+  // The iPhone app offers Sign in with Apple and Google on its own sign-in screen.
+  const inNativeApp = document.documentElement?.dataset?.nativeApp === "ios";
+  let currentUser = null;
   let needsRetry = false;
 
   function setMenuOpen(open, restoreFocus = false) {
@@ -42,11 +51,44 @@
     }
   });
 
+  function setDeleteConfirming(confirming) {
+    if (!deleteStart) return;
+    deleteStart.hidden = confirming;
+    deleteConfirm.hidden = !confirming;
+    if (confirming) deleteCancel.focus({ preventScroll: true });
+  }
+
   profileAction.addEventListener("click", () => {
     setMenuOpen(false);
+    setDeleteConfirming(false);
+    if (deleteStatus) deleteStatus.textContent = "";
     profile.showModal();
   });
   profile.addEventListener("close", () => toggle.focus({ preventScroll: true }));
+
+  deleteStart?.addEventListener("click", () => setDeleteConfirming(true));
+  deleteCancel?.addEventListener("click", () => {
+    setDeleteConfirming(false);
+    deleteStart.focus({ preventScroll: true });
+  });
+  deleteFinal?.addEventListener("click", async () => {
+    deleteFinal.disabled = deleteCancel.disabled = true;
+    deleteStatus.textContent = "Deleting your account…";
+    try {
+      const response = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: currentUser?.id ? { "X-SportsSlate-Account": currentUser.id } : {},
+      });
+      if (!response.ok) throw new Error("Could not delete account");
+      renderSession(await response.json());
+      profile.close?.();
+      status.textContent = "Your account was deleted.";
+    } catch {
+      deleteStatus.textContent = "Your account wasn’t deleted. Please try again.";
+    } finally {
+      deleteFinal.disabled = deleteCancel.disabled = false;
+    }
+  });
 
   const current = new URL(window.location.href);
   const result = current.searchParams.get("account");
@@ -60,15 +102,17 @@
 
   function renderSession({ user }) {
     const email = user?.email || "";
+    currentUser = user || null;
     needsRetry = false;
     identity.hidden = !user;
     identity.textContent = email;
     profileEmail.textContent = email;
+    if (profileProvider) profileProvider.textContent = user?.provider === "apple" ? "Apple" : "Google";
     initial.textContent = email.slice(0, 1).toUpperCase();
     initial.hidden = !email;
     glyph.hidden = Boolean(email);
     toggle.setAttribute("aria-label", user ? "Account, signed in" : "Account");
-    signIn.textContent = "Sign in with Google";
+    signIn.textContent = inNativeApp ? "Sign in" : "Sign in with Google";
     signIn.hidden = Boolean(user);
     profileAction.hidden = signOut.hidden = !user;
     if (typeof setFavoritesAccount === "function") setFavoritesAccount(user);

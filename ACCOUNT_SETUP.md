@@ -28,4 +28,24 @@ Google confirms the user's identity. SportsSlate creates the session and uses Ne
 
 Neon wakes the database on the next request after inactivity. Guest score requests use no Neon quota. If account usage reaches a Free plan limit, account requests may be unavailable until the quota resets.
 
+## Set up Sign in with Apple for the iPhone app
+
+The iPhone app offers Sign in with Apple next to Google (App Store Review Guideline 4.8). The app signs in natively and posts Apple's identity token to `/api/account/apple/native`. The server checks the token and stores Apple accounts under an `apple:` prefix. When someone deletes an Apple account, the server revokes SportsSlate's access with Apple, as Guideline 5.1.1(v) requires.
+
+1. In [Certificates, IDs & Profiles](https://developer.apple.com/account/resources/identifiers/list), open the `com.getsportsslate.ios` App ID and turn on **Sign in with Apple**. Xcode's automatic signing also does this when it archives the app.
+2. Under **Keys**, create a key with **Sign in with Apple** enabled and choose the app as its primary App ID. Download the `.p8` file. Apple lets you download it only once. Note the 10-character **Key ID**.
+3. In the Render service's environment, set:
+
+   ```dotenv
+   APPLE_BUNDLE_ID=com.getsportsslate.ios
+   APPLE_TEAM_ID=YOUR_10_CHARACTER_TEAM_ID
+   APPLE_KEY_ID=YOUR_10_CHARACTER_KEY_ID
+   APPLE_PRIVATE_KEY=CONTENTS_OF_THE_P8_FILE
+   ```
+
+   Paste the whole `.p8` file, including its `BEGIN` and `END` lines. If the dashboard keeps only one line, replace each line break with `\n`. Keep the key out of chat and source control.
+4. Redeploy, then sign in with Apple in the iPhone app, delete the account from **Profile**, and check that **Settings → [your name] → Sign in with Apple** no longer lists SportsSlate.
+
+Without these four values, the server still runs and `/api/account/apple/native` answers 404, so Apple sign-in in the app shows "Couldn’t sign in".
+
 [Neon connection setup](https://neon.com/docs/connect/connect-from-any-app) · [Neon Free plan limits](https://neon.com/docs/introduction/plans)

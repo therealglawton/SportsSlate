@@ -78,8 +78,20 @@
       </div>
       <dl>
         <div><dt>Email</dt><dd id="accountProfileEmail"></dd></div>
-        <div><dt>Sign-in method</dt><dd>Google</dd></div>
+        <div><dt>Sign-in method</dt><dd id="accountProfileProvider">Google</dd></div>
       </dl>
+      <div class="account-delete">
+        <button id="accountDelete" class="account-delete-start" type="button">Delete account</button>
+        <div id="accountDeleteConfirm" class="account-delete-confirm" hidden>
+          <p id="accountDeleteWarning">This permanently deletes your SportsSlate account, favorites and saved settings. It can’t be undone.</p>
+          <div class="account-delete-actions">
+            <button id="accountDeleteCancel" class="secondary" type="button">Cancel</button>
+            <button id="accountDeleteConfirmButton" class="account-delete-final" type="button"
+                    aria-describedby="accountDeleteWarning">Delete permanently</button>
+          </div>
+        </div>
+        <p id="accountDeleteStatus" class="account-status" role="status"></p>
+      </div>
     </dialog>
 
     <div class="sports-nav">

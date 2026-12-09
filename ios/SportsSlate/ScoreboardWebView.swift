@@ -10,7 +10,7 @@ struct ScoreboardWebView: UIViewRepresentable {
 
     let startURL: URL
     @Binding var loadState: LoadState
-    let onSignInFailure: () -> Void
+    let onSignInRequested: (WKWebView) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(scoreboard: self)
@@ -19,6 +19,7 @@ struct ScoreboardWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(Self.disableZoomScript)
+        configuration.userContentController.addUserScript(Self.nativeAppMarker)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         Self.lockZoom(webView)
@@ -54,6 +55,11 @@ struct ScoreboardWebView: UIViewRepresentable {
         })();
         """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
 
+    /// Lets the page know it's inside the app, where sign-in offers Apple and Google.
+    private static let nativeAppMarker = WKUserScript(
+        source: #"document.documentElement.dataset.nativeApp = "ios";"#,
+        injectionTime: .atDocumentStart, forMainFrameOnly: true)
+
     fileprivate static func lockZoom(_ webView: WKWebView) {
         let scrollView = webView.scrollView
         scrollView.minimumZoomScale = 1
@@ -64,7 +70,6 @@ struct ScoreboardWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var scoreboard: ScoreboardWebView
-        private let accountSignIn = AccountSignIn()
 
         init(scoreboard: ScoreboardWebView) {
             self.scoreboard = scoreboard
@@ -87,7 +92,7 @@ struct ScoreboardWebView: UIViewRepresentable {
             if isSportsSlateOrigin(url) {
                 if url.path == "/api/account/login" {
                     decisionHandler(.cancel)
-                    accountSignIn.start(from: webView, startURL: scoreboard.startURL, onFailure: scoreboard.onSignInFailure)
+                    scoreboard.onSignInRequested(webView)
                 } else if navigation.targetFrame == nil {
                     decisionHandler(.cancel)
                     webView.load(navigation.request)

@@ -16,6 +16,7 @@ from sqlalchemy.exc import OperationalError
 import app as scoreboard
 from routers.accounts import create_account_app
 from services.accounts import AccountStore, IOS_CODE_LIFETIME, token_hash
+from services.apple_sign_in import AppleSignIn, AppleSignInError
 from services.snapshots import Snapshot
 
 
@@ -39,7 +40,8 @@ class AccountTests(unittest.TestCase):
         session_token = self.client.cookies[self.cookie]
         with TestClient(self.app, base_url=self.origin, cookies={self.cookie: session_token}) as new_client:
             session = new_client.get("/session")
-            self.assertEqual(session.json(), {"user": {"email": "fan@example.com", "id": token_hash("google-123")}})
+            self.assertEqual(session.json(), {"user": {"email": "fan@example.com", "id": token_hash("google-123"),
+                                                      "provider": "google"}})
             self.assertEqual(session.headers["cache-control"], "no-store")
         self.assertEqual(self.client.post("/logout", headers={"Origin": "https://other.test"}).status_code, 403)
         self.assertEqual(self.client.post("/logout", headers={"Origin": self.origin}).status_code, 200)
@@ -109,6 +111,68 @@ class AccountTests(unittest.TestCase):
                                         json={"code": code, "verifier": verifier})
         self.assertEqual(response.status_code, 401)
         self.assertNotIn(self.cookie, self.client.cookies)
+
+    def test_deleting_an_account_removes_its_data_and_every_session(self):
+        session = self.store.start_session("google-123", "fan@example.com", None)
+        other_device = self.store.start_session("google-123", "fan@example.com", None)
+        self.store.set_favorite("google-123", "cfb", "130", "Michigan", True)
+        self.store.set_favorite_game("google-123", "nba", "401", "2026-12-09", "Celtics at Knicks", True)
+        self.store.set_preferences("google-123", {"live_major_only": True})
+        self.store.start_session("google-456", "other@example.com", None)
+        self.store.set_favorite("google-456", "cfb", "130", "Michigan", True)
+        client = self.enterContext(TestClient(self.app, base_url=self.origin, cookies={self.cookie: session}))
+        headers = {"Origin": self.origin}
+
+        self.assertEqual(client.post("/delete").status_code, 403)
+        mismatch = client.post("/delete", headers={**headers, "X-SportsSlate-Account": token_hash("google-456")})
+        self.assertEqual(mismatch.status_code, 409)
+        deleted = client.post("/delete", headers={**headers, "X-SportsSlate-Account": token_hash("google-123")})
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json(), {"user": None})
+        self.assertIn(self.cookie + '=""', deleted.headers["set-cookie"])
+
+        for token in (session, other_device):
+            with TestClient(self.app, base_url=self.origin, cookies={self.cookie: token}) as device:
+                self.assertEqual(device.get("/session").json(), {"user": None})
+        self.assertEqual(self.store.list_favorites("google-123"), [])
+        self.assertEqual(self.store.get_preferences("google-123"), {})
+        self.assertEqual(len(self.store.list_favorites("google-456")), 1)
+        with TestClient(self.app, base_url=self.origin) as guest:
+            self.assertEqual(guest.post("/delete", headers=headers).status_code, 401)
+
+    def test_apple_sign_in_creates_a_separate_account_that_deletion_revokes(self):
+        apple = AsyncMock(spec=AppleSignIn)
+        apple.verify.return_value = {"sub": "001234.abcd", "email": "relay@privaterelay.appleid.com"}
+        apple.refresh_token.return_value = "apple-refresh"
+        app = create_account_app(self.origin, "client", "secret", "temporary-secret", self.store, apple)
+        sign_in = {"identity_token": "a.b.c", "authorization_code": "c0de.1", "nonce": "n" * 43}
+        headers = {"Origin": self.origin}
+
+        with TestClient(app, base_url=self.origin) as phone:
+            self.assertEqual(phone.post("/apple/native", json=sign_in).status_code, 403)
+            response = phone.post("/apple/native", headers=headers, json=sign_in)
+            self.assertEqual(response.status_code, 204)
+            self.assertIn("HttpOnly", response.headers["set-cookie"])
+            apple.verify.assert_awaited_with("a.b.c", "n" * 43)
+            user = phone.get("/session").json()["user"]
+            self.assertEqual(user, {"email": "relay@privaterelay.appleid.com",
+                                    "id": token_hash("apple:001234.abcd"), "provider": "apple"})
+
+            # Apple sends the email only the first time; later sign-ins keep the saved one.
+            apple.verify.return_value = {"sub": "001234.abcd", "email": None}
+            self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 204)
+            self.assertEqual(phone.get("/session").json()["user"]["email"], "relay@privaterelay.appleid.com")
+
+            self.assertEqual(phone.post("/delete", headers=headers).status_code, 200)
+            apple.revoke.assert_awaited_once_with("apple-refresh")
+            self.assertEqual(phone.get("/session").json(), {"user": None})
+
+        apple.verify.side_effect = AppleSignInError("InvalidClaimError")
+        with TestClient(app, base_url=self.origin) as phone:
+            self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 401)
+            self.assertNotIn(self.cookie, phone.cookies)
+        with TestClient(self.app, base_url=self.origin) as phone:
+            self.assertEqual(phone.post("/apple/native", headers=headers, json=sign_in).status_code, 404)
 
     def test_favorites_persist_between_sessions_and_are_scoped_to_the_account_and_sport(self):
         college_team = {"sport": "cfb", "team_id": "130", "label": "Michigan Wolverines", "saved": True}

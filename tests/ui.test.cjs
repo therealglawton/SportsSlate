@@ -672,3 +672,60 @@ test("a team return opens the same game directly from a scoreboard link", () => 
   `, context);
   assert.deepEqual(JSON.parse(result), ["401909792", false, "sport=cbb&date=2026-12-12&game=401909792"]);
 });
+
+test("deleting an account asks first, then signs out everywhere on this page", async () => {
+  const session = { user: { email: "fan@icloud.com", id: "abc123", provider: "apple" } };
+  const requests = [];
+  function element(isHidden = false) {
+    return {
+      hidden: isHidden,
+      listeners: {},
+      attrs: {},
+      addEventListener(name, callback) { this.listeners[name] = callback; },
+      setAttribute(name, value) { this.attrs[name] = value; },
+      focus() { this.focused = true; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    };
+  }
+  const elements = Object.fromEntries([
+    "accountBar", "accountToggle", "accountGlyph", "accountProfile", "accountProfileEmail",
+    "accountStatus", "accountProfileProvider", "accountDelete", "accountDeleteCancel",
+    "accountDeleteConfirmButton", "accountDeleteStatus",
+  ].map((id) => [id, element()]));
+  for (const id of ["accountMenu", "accountInitial", "accountIdentity", "accountAction", "accountSignOut",
+    "accountProfileAction", "accountDeleteConfirm"]) elements[id] = element(true);
+  await vm.runInNewContext(account, {
+    URL,
+    document: {
+      getElementById: (id) => elements[id], addEventListener() {},
+      documentElement: { dataset: { nativeApp: "ios" } },
+    },
+    window: { location: { href: "https://sports-slate.test/ui", assign() {} } },
+    fetch: async (path, options = {}) => {
+      requests.push([path, options.method, options.headers]);
+      if (path === "/api/account/delete") session.user = null;
+      return { ok: true, json: async () => session };
+    },
+  });
+
+  assert.equal(elements.accountProfileProvider.textContent, "Apple");
+  elements.accountProfileAction.listeners.click();
+  assert.equal(elements.accountProfile.open, true);
+  elements.accountDelete.listeners.click();
+  assert.equal(elements.accountDeleteConfirm.hidden, false);
+  assert.equal(elements.accountDelete.hidden, true);
+  elements.accountDeleteCancel.listeners.click();
+  assert.equal(elements.accountDeleteConfirm.hidden, true);
+  assert.equal(requests.some(([path]) => path === "/api/account/delete"), false);
+
+  elements.accountDelete.listeners.click();
+  await elements.accountDeleteConfirmButton.listeners.click();
+  assert.equal(JSON.stringify(requests.at(-1)),
+    JSON.stringify(["/api/account/delete", "POST", { "X-SportsSlate-Account": "abc123" }]));
+  assert.equal(elements.accountProfile.open, false);
+  assert.equal(elements.accountIdentity.hidden, true);
+  assert.equal(elements.accountAction.hidden, false);
+  assert.equal(elements.accountAction.textContent, "Sign in");
+  assert.equal(elements.accountStatus.textContent, "Your account was deleted.");
+});
