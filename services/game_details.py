@@ -5,6 +5,7 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
+from services.nhl import add_nhl_power_play
 from services.basketball_situation import basketball_situation
 from services.build import get_torvik_home_win_chance
 from services.espn import ESPN_SCOREBOARD_URLS, espn_game_url, get_scoreboard_snapshot, parse_games, period_scores
@@ -43,11 +44,17 @@ def _fetch_game_summary(sport: GameSport, event_id: str, side_by_id: dict) -> di
     status = _summary_game_status(payload)
     state = (status.get("type") or {}).get("state")
     plays, drives = play_log(payload, sport)
+    team_stats = _team_stats(boxscore, side_by_id)
     summary = {
         "plays": plays, "play_drives": drives,
-        "box_score": {"team": _team_stats(boxscore, side_by_id), "players": _player_stats(boxscore, side_by_id, sport)},
+        "box_score": {"team": list(team_stats.values()), "players": _player_stats(boxscore, side_by_id, sport)},
         "win_probability": latest_win_probability(payload) if state in ("in", None) else None,
     }
+    if sport in {"nhl", "mch"} and state == "in":
+        shots = team_stats.get("shotsOnGoal") or team_stats.get("shotsTotal") or {}
+        summary["shots_on_goal"] = {
+            side: int(shots[side]) for side in ("away", "home") if shots.get(side, "").isdecimal()
+        }
     period = status.get("period")
     if sport in {"cbb", "nba"} and state == "in" and isinstance(period, int):
         summary["basketball_situation"] = basketball_situation(payload, sport, period, side_by_id)
@@ -97,7 +104,7 @@ NHL_SKATER_COLUMNS = ("G", "A", "S", "+/-", "TOI")
 NHL_GOALIE_COLUMNS = ("SV", "SA", "GA", "SV%", "TOI")
 
 
-def _team_stats(boxscore: dict, side_by_id: dict) -> list[dict]:
+def _team_stats(boxscore: dict, side_by_id: dict) -> dict[str, dict]:
     stats = {}
     for team in boxscore.get("teams") or []:
         side = side_by_id.get(str((team.get("team") or {}).get("id")))
@@ -113,7 +120,7 @@ def _team_stats(boxscore: dict, side_by_id: dict) -> list[dict]:
             if name.endswith("Pct") and "%" not in text and text.replace(".", "", 1).isdigit():
                 text += "%"
             stats.setdefault(name, {"label": label}).setdefault(side, text)
-    return list(stats.values())
+    return stats
 
 
 def _player_stats(boxscore: dict, side_by_id: dict, sport: GameSport | None = None) -> dict:
@@ -236,6 +243,9 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
         if side in ("away", "home"):
             game[f"{side}_abbr"] = (competitor.get("team") or {}).get("abbreviation")
 
+    if sport == "nhl":
+        add_nhl_power_play(game)
+
     state = game["status_state"]
     response = {
         "game": game, "plays": None, "box_score": None, "matchup_predictor": None, "win_probability": None,
@@ -274,6 +284,9 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
             timeouts = details.pop("timeouts_remaining", {})
             if state == "in" and timeouts and not summary.stale:
                 game["timeouts_remaining"] = {**game.get("timeouts_remaining", {}), **timeouts}
+            shots = details.pop("shots_on_goal", {})
+            if state == "in" and shots:
+                game["shots_on_goal"] = shots
             response.update(details, summary_stale=summary.stale)
             if state != "in":
                 response["win_probability"] = None

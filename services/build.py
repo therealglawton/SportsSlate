@@ -8,6 +8,7 @@ import requests
 
 from normalize import matchup_key, normalize_team
 from utils.dates import kp_date, is_future_yyyymmdd_eastern
+from services.nhl import add_nhl_power_play
 from services.espn import espn_game_url, get_scoreboard_snapshot, parse_games
 from services.torvik import fetch_projections
 
@@ -150,6 +151,8 @@ def build_games_for_date(date_espn: str, date_kp: str, sport: str = "cbb", *, fb
     kp_by_teamset = _kp_by_teamset(projections or [])
     games = []
     for event in espn_games:
+        if sport == "nhl":
+            add_nhl_power_play(event)
         kp, flipped = _find_kp_match_for_espn_game(event, kp_by_key, kp_by_teamset)
         home_wp = kp.get("HomeWP") if kp else None
         game = {

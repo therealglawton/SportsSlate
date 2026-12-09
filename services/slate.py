@@ -9,6 +9,7 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
+from services.nhl import add_nhl_power_play
 from services.espn import espn_game_url, get_scoreboard_snapshot, get_volleyball_conference_teams, parse_games
 from services.game_details import get_game_summary
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
@@ -120,6 +121,10 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "home_conference_id": game["home_conf"]["id"],
                 "network": game["network"],
             })
+            if sport == "nhl":
+                add_nhl_power_play(game)
+                if "power_play" in game:
+                    cards[-1]["power_play"] = game["power_play"]
             if "pregame_odds" in game:
                 cards[-1]["pregame_odds"] = game["pregame_odds"]
             if "football_live" in game:

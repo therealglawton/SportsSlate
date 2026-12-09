@@ -899,6 +899,13 @@ function buildMatchupScoreboard(game, scores = [game.away_score, game.home_score
       possession.textContent = "Possession";
       team.appendChild(possession);
     }
+    if (game.status_state === "in" && game.power_play?.side === side) {
+      const powerPlay = document.createElement("span");
+      powerPlay.className = "matchup-power-play";
+      powerPlay.textContent = "PP " + game.power_play.clock;
+      powerPlay.setAttribute("aria-label", "Power play, " + game.power_play.clock + " remaining");
+      team.appendChild(powerPlay);
+    }
     row.appendChild(team);
     if (scores) {
       const score = document.createElement("strong");

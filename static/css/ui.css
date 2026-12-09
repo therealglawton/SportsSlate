@@ -2864,3 +2864,15 @@ html.expanded-game-cards .matchup-score-row { min-height: 40px; }
     }
   }
 }
+
+.matchup-power-play {
+  color: #1e40af;
+  background: #dbeafe;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

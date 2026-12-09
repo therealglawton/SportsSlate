@@ -733,7 +733,9 @@ function renderGameHeaderSituation(selection) {
     ? (ticking && sport !== "mlb" ? [period, game.display_clock].filter(Boolean) : [game.status_detail || "Live"])
     : ["at"];
   const basketball = liveScore && basketballSituation?.period === game.period ? basketballSituation : {};
-  const key = JSON.stringify([centerLines, liveScore, basketball, game.timeouts_remaining]);
+  const powerPlay = liveScore && sport === "nhl" ? game.power_play : null;
+  const shotsOnGoal = liveScore ? game.shots_on_goal : null;
+  const key = JSON.stringify([centerLines, liveScore, basketball, game.timeouts_remaining, powerPlay, shotsOnGoal]);
   if (selection.headerSituationKey !== key) {
     selection.headerSituationKey = key;
     center.classList.toggle("game-details-live-clock", liveScore);
@@ -761,6 +763,18 @@ function renderGameHeaderSituation(selection) {
           dots.appendChild(dot);
         }
         target.appendChild(dots);
+      }
+      if (Number.isInteger(shotsOnGoal?.[side])) {
+        const label = document.createElement("span");
+        label.textContent = "SOG " + shotsOnGoal[side];
+        label.setAttribute("aria-label", shotsOnGoal[side] + " shots on goal");
+        target.appendChild(label);
+      }
+      if (powerPlay?.side === side) {
+        const label = document.createElement("span");
+        label.className = "matchup-power-play";
+        label.textContent = "Power play " + powerPlay.clock;
+        target.appendChild(label);
       }
       for (const label of [Number.isInteger(stats.fouls) ? "Fouls: " + stats.fouls : "", stats.bonus]) {
         if (!label) continue;
