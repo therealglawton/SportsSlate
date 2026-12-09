@@ -1,11 +1,12 @@
 import logging
 import os
+import secrets
 from datetime import date as Date
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from httpx import HTTPError
@@ -21,6 +22,13 @@ from services.slate import SPORTS, Sport
 logger = logging.getLogger(__name__)
 PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 GOOGLE_DISCOVERY = "https://accounts.google.com/.well-known/openid-configuration"
+IOS_CALLBACK = "com.getsportsslate.ios://auth"
+IOS_TOKEN_PATTERN = r"^[A-Za-z0-9_-]{43}$"
+
+
+class IOSCodeExchange(BaseModel):
+    code: str = Field(pattern=IOS_TOKEN_PATTERN)
+    verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")
 
 
 class FavoriteChange(BaseModel):
@@ -71,6 +79,14 @@ def create_account_app(
     def back_to_scores(status: str = "") -> RedirectResponse:
         return RedirectResponse(origin + "/ui" + (f"?account={status}" if status else ""), 303, PRIVATE_HEADERS)
 
+    def back_to_ios(state: str, **result: str) -> RedirectResponse:
+        query = urlencode({"state": state, **result})
+        return RedirectResponse(f"{IOS_CALLBACK}?{query}", 303, PRIVATE_HEADERS)
+
+    def set_session_cookie(response: Response, session: str) -> Response:
+        response.set_cookie(session_cookie, session, max_age=SESSION_LIFETIME, httponly=True, secure=secure)
+        return response
+
     def check_origin(request: Request):
         if request.headers.get("origin") != origin:
             raise HTTPException(403, "Invalid origin", headers=PRIVATE_HEADERS)
@@ -105,26 +121,62 @@ def create_account_app(
         response.headers.update(PRIVATE_HEADERS)
         return response
 
+    @account_app.get("/ios/login")
+    async def ios_login(
+        request: Request, state: str = Query(pattern=IOS_TOKEN_PATTERN),
+        challenge: str = Query(pattern=IOS_TOKEN_PATTERN),
+    ):
+        oauth_state = secrets.token_urlsafe(32)
+        try:
+            response = await google.authorize_redirect(
+                request, origin + "/api/account/callback", state=oauth_state,
+            )
+        except (HTTPError, OAuthError):
+            return back_to_ios(state, error="unavailable")
+        request.session["ios_sign_in"] = {"oauth_state": oauth_state, "state": state, "challenge": challenge}
+        response.headers.update(PRIVATE_HEADERS)
+        return response
+
     @account_app.get("/callback")
     async def callback(request: Request):
+        ios = request.session.get("ios_sign_in")
+        if ios and request.query_params.get("state") != ios["oauth_state"]:
+            ios = None
+
+        def failure(status: str) -> RedirectResponse:
+            return back_to_ios(ios["state"], error=status) if ios else back_to_scores(status)
+
         try:
             token = await google.authorize_access_token(request)
         except (HTTPError, OAuthError, JoseError, ValueError):
-            return back_to_scores("failed")
+            return failure("failed")
         finally:
             request.session.clear()
         identity = token.get("userinfo") or {}
         sub, email = identity.get("sub"), identity.get("email")
         if not sub or not email or identity.get("email_verified") is not True:
-            return back_to_scores("failed")
+            return failure("failed")
         try:
+            if ios:
+                code = await run_in_threadpool(store.create_ios_code, sub, email, ios["challenge"])
+                return back_to_ios(ios["state"], code=code)
             session = await run_in_threadpool(store.start_session, sub, email, request.cookies.get(session_cookie))
         except SQLAlchemyError as exc:
             logger.warning("Could not start account session (%s)", type(exc).__name__)
-            return back_to_scores("unavailable")
-        response = back_to_scores()
-        response.set_cookie(session_cookie, session, max_age=SESSION_LIFETIME, httponly=True, secure=secure)
-        return response
+            return failure("unavailable")
+        return set_session_cookie(back_to_scores(), session)
+
+    @account_app.post("/ios/exchange")
+    def ios_exchange(request: Request, exchange: IOSCodeExchange):
+        check_origin(request)
+        try:
+            session = store.redeem_ios_code(exchange.code, exchange.verifier, request.cookies.get(session_cookie))
+        except SQLAlchemyError as exc:
+            logger.warning("Could not exchange iOS sign-in code (%s)", type(exc).__name__)
+            raise HTTPException(503, "Accounts are temporarily unavailable", headers=PRIVATE_HEADERS) from exc
+        if session is None:
+            raise HTTPException(401, "Sign in again to continue", headers=PRIVATE_HEADERS)
+        return set_session_cookie(Response(status_code=204, headers=PRIVATE_HEADERS), session)
 
     @account_app.get("/session")
     def session(request: Request):

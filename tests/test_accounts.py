@@ -1,15 +1,21 @@
+import base64
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from authlib.integrations.starlette_client import StarletteOAuth2App
+from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 import app as scoreboard
 from routers.accounts import create_account_app
-from services.accounts import AccountStore, token_hash
+from services.accounts import AccountStore, IOS_CODE_LIFETIME, token_hash
 from services.snapshots import Snapshot
 
 
@@ -43,6 +49,65 @@ class AccountTests(unittest.TestCase):
     def test_missing_oauth_state_cannot_create_a_session(self):
         response = self.client.get("/callback?code=code", follow_redirects=False)
         self.assertEqual(response.headers["location"], self.origin + "/ui?account=failed")
+        self.assertNotIn(self.cookie, self.client.cookies)
+
+    def test_ios_sign_in_exchanges_a_single_use_code_for_the_same_accounts_favorites(self):
+        verifier = "v" * 43
+        state = "s" * 43
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        web_session = self.store.start_session("google-123", "fan@example.com", None)
+        self.store.set_favorite("google-123", "cfb", "130", "Michigan", True)
+        backend = FastAPI()
+        backend.mount("/api/account", self.app)
+        web = self.enterContext(TestClient(backend, base_url=self.origin, cookies={self.cookie: web_session}))
+
+        with patch.object(
+            StarletteOAuth2App, "authorize_redirect", new_callable=AsyncMock,
+            return_value=RedirectResponse("https://accounts.google.test/authorize"),
+        ) as login:
+            response = web.get("/api/account/ios/login", params={"state": state, "challenge": challenge},
+                               follow_redirects=False)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(login.await_args.args[1], self.origin + "/api/account/callback")
+        google_state = login.await_args.kwargs["state"]
+
+        with patch.object(StarletteOAuth2App, "authorize_access_token", new_callable=AsyncMock) as google:
+            google.return_value = {"userinfo": {"sub": "google-123", "email": "fan@example.com", "email_verified": True}}
+            redirect = web.get("/api/account/callback", params={"state": google_state}, follow_redirects=False)
+        callback = urlsplit(redirect.headers["location"])
+        self.assertEqual((callback.scheme, callback.netloc), ("com.getsportsslate.ios", "auth"))
+        params = parse_qs(callback.query)
+        self.assertEqual(params["state"], [state])
+        self.assertEqual(web.cookies[self.cookie], web_session)
+
+        with TestClient(self.app, base_url=self.origin) as phone:
+            code = params["code"][0]
+            headers = {"Origin": self.origin}
+            self.assertEqual(phone.get("/session").json(), {"user": None})
+            attempt = {"code": code, "verifier": verifier}
+            self.assertEqual(phone.post("/ios/exchange", json=attempt).status_code, 403)
+            self.assertEqual(phone.post("/ios/exchange", headers=headers,
+                                        json={**attempt, "verifier": "x" * 43}).status_code, 401)
+            redeemed = phone.post("/ios/exchange", headers=headers, json=attempt)
+            self.assertEqual(redeemed.status_code, 204)
+            self.assertIn("HttpOnly", redeemed.headers["set-cookie"])
+            self.assertIn("Secure", redeemed.headers["set-cookie"])
+            self.assertNotEqual(phone.cookies[self.cookie], web_session)
+            self.assertEqual(phone.get("/favorites").json(),
+                             {"favorites": [{"sport": "cfb", "team_id": "130", "label": "Michigan"}]})
+            self.assertEqual(phone.post("/ios/exchange", headers=headers, json=attempt).status_code, 401)
+            self.assertEqual(phone.post("/logout", headers=headers).status_code, 200)
+            self.assertEqual(phone.get("/session").json(), {"user": None})
+        self.assertIsNotNone(web.get("/api/account/session").json()["user"])
+
+    def test_ios_exchange_rejects_an_expired_code(self):
+        verifier = "v" * 43
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        code = self.store.create_ios_code("google-123", "fan@example.com", challenge)
+        with patch("services.accounts.time.time", return_value=time.time() + IOS_CODE_LIFETIME + 1):
+            response = self.client.post("/ios/exchange", headers={"Origin": self.origin},
+                                        json={"code": code, "verifier": verifier})
+        self.assertEqual(response.status_code, 401)
         self.assertNotIn(self.cookie, self.client.cookies)
 
     def test_favorites_persist_between_sessions_and_are_scoped_to_the_account_and_sport(self):

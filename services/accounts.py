@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import secrets
@@ -10,6 +11,7 @@ from sqlalchemy.pool import NullPool
 
 
 SESSION_LIFETIME = 30 * 24 * 60 * 60
+IOS_CODE_LIFETIME = 120
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS sports_slate_accounts (
         google_sub TEXT PRIMARY KEY,
@@ -18,6 +20,12 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS sports_slate_sessions (
         token_hash TEXT PRIMARY KEY,
         google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
+        expires_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sports_slate_ios_codes (
+        code_hash TEXT PRIMARY KEY,
+        google_sub TEXT NOT NULL REFERENCES sports_slate_accounts (google_sub),
+        challenge TEXT NOT NULL,
         expires_at BIGINT NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS sports_slate_favorites (
@@ -77,22 +85,58 @@ class AccountStore:
 
     def start_session(self, google_sub: str, email: str, previous_token: str | None) -> str:
         self._ensure_schema()
-        token = secrets.token_urlsafe(32)
+        with self.engine.begin() as conn:
+            self._save_account(conn, google_sub, email)
+            return self._insert_session(conn, google_sub, previous_token)
+
+    def create_ios_code(self, google_sub: str, email: str, challenge: str) -> str:
+        self._ensure_schema()
+        code = secrets.token_urlsafe(32)
         now = int(time.time())
         with self.engine.begin() as conn:
+            self._save_account(conn, google_sub, email)
+            conn.execute(text("DELETE FROM sports_slate_ios_codes WHERE expires_at <= :now"), {"now": now})
             conn.execute(text("""
-                INSERT INTO sports_slate_accounts (google_sub, email) VALUES (:sub, :email)
-                ON CONFLICT (google_sub) DO UPDATE SET email = excluded.email
-            """), {"sub": google_sub, "email": email})
-            conn.execute(text("DELETE FROM sports_slate_sessions WHERE expires_at <= :now"), {"now": now})
-            if previous_token:
-                conn.execute(text("DELETE FROM sports_slate_sessions WHERE token_hash = :token"), {
-                    "token": token_hash(previous_token),
-                })
-            conn.execute(text("""
-                INSERT INTO sports_slate_sessions (token_hash, google_sub, expires_at)
-                VALUES (:token, :sub, :expires)
-            """), {"token": token_hash(token), "sub": google_sub, "expires": now + SESSION_LIFETIME})
+                INSERT INTO sports_slate_ios_codes (code_hash, google_sub, challenge, expires_at)
+                VALUES (:code, :sub, :challenge, :expires)
+            """), {"code": token_hash(code), "sub": google_sub,
+                   "challenge": challenge, "expires": now + IOS_CODE_LIFETIME})
+        return code
+
+    def redeem_ios_code(self, code: str, verifier: str, previous_token: str | None) -> str | None:
+        self._ensure_schema()
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+        with self.engine.begin() as conn:
+            google_sub = conn.execute(text("""
+                DELETE FROM sports_slate_ios_codes
+                WHERE code_hash = :code AND challenge = :challenge AND expires_at > :now
+                RETURNING google_sub
+            """), {"code": token_hash(code), "challenge": challenge, "now": int(time.time())}).scalar_one_or_none()
+            if google_sub is None:
+                return None
+            return self._insert_session(conn, google_sub, previous_token)
+
+    @staticmethod
+    def _save_account(conn, google_sub: str, email: str):
+        conn.execute(text("""
+            INSERT INTO sports_slate_accounts (google_sub, email) VALUES (:sub, :email)
+            ON CONFLICT (google_sub) DO UPDATE SET email = excluded.email
+        """), {"sub": google_sub, "email": email})
+
+    @staticmethod
+    def _insert_session(conn, google_sub: str, previous_token: str | None) -> str:
+        token = secrets.token_urlsafe(32)
+        now = int(time.time())
+        conn.execute(text("DELETE FROM sports_slate_sessions WHERE expires_at <= :now"), {"now": now})
+        if previous_token:
+            conn.execute(text("DELETE FROM sports_slate_sessions WHERE token_hash = :token"), {
+                "token": token_hash(previous_token),
+            })
+        conn.execute(text("""
+            INSERT INTO sports_slate_sessions (token_hash, google_sub, expires_at)
+            VALUES (:token, :sub, :expires)
+        """), {"token": token_hash(token), "sub": google_sub, "expires": now + SESSION_LIFETIME})
         return token
 
     def current_account(self, token: str) -> dict | None:
