@@ -442,6 +442,7 @@ def configure_accounts(app: FastAPI) -> bool:
         except (JoseError, ValueError) as exc:
             logger.warning("Invalid push notification configuration (%s)", type(exc).__name__)
     app.mount("/api/account", create_account_app(origin, client_id, client_secret, oauth_secret, store, apple, push))
+    app.state.health_account_engine = store.engine
     if push is not None and os.getenv("GAME_ALERTS", "on").strip().lower() != "off":
         watcher = GameAlertWatcher(store, push)
         tasks = []
