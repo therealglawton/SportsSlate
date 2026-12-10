@@ -805,3 +805,5 @@ test("game alerts in the iPhone app ask for notification permission before savin
   assert.equal(requests.filter(([path]) => path === "/api/account/push/devices").at(-1)[2],
     JSON.stringify({ token: "cd".repeat(32), environment: "production" }));
 });
+
+require("./health.test.cjs");
