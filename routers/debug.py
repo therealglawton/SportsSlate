@@ -10,10 +10,6 @@ def require_debug():
     if os.getenv("DEBUG", "0") != "1":
         raise HTTPException(status_code=404, detail="Not found")
 
-@router.get("/health")
-def health():
-    return {"status": "ok"}
-
 @router.get("/debug/env")
 def debug_env():
     require_debug()

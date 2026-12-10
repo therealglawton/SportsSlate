@@ -12,6 +12,7 @@ import re
 import requests
 from routers.accounts import configure_accounts
 from routers.explore import create_explore_router
+from routers.health import router as health_router
 from utils.dates import TZ, today_yyyymmdd_eastern
 from utils.template_assets import version_pga_assets
 from services.espn import urls_by_event_id
@@ -26,6 +27,7 @@ from services.torvik import get_team_comparison
 
 app = FastAPI()
 ACCOUNTS_ENABLED = configure_accounts(app)
+app.include_router(health_router)
 
 # Version management (read once at startup)
 VERSION_PATH = Path(__file__).with_name("version.txt")
