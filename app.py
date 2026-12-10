@@ -13,6 +13,7 @@ import requests
 from routers.accounts import configure_accounts
 from routers.explore import create_explore_router
 from utils.dates import TZ, today_yyyymmdd_eastern
+from utils.template_assets import version_pga_assets
 from services.espn import urls_by_event_id
 from services.build import build_games_for_date
 from services.game_details import GameSport, get_game_details
@@ -122,16 +123,7 @@ def render_scoreboard(*, demo: bool = False) -> HTMLResponse:
     )
 
     # Replace PGA asset URLs as well so mobile clients don't keep stale leaderboard code
-    html_content = re.sub(
-        r'href="/static/css/pga_dev\.css(\?v=[^"]*)?',
-        f'href="/static/css/pga_dev.css?v={APP_VERSION}',
-        html_content,
-    )
-    html_content = re.sub(
-        r'src="/static/js/pga_dev\.js(\?v=[^"]*)?',
-        f'src="/static/js/pga_dev.js?v={APP_VERSION}',
-        html_content,
-    )
+    html_content = version_pga_assets(html_content, APP_VERSION)
     
     # Replace meta tag version attribute
     html_content = html_content.replace(
@@ -165,16 +157,7 @@ def render_scoreboard(*, demo: bool = False) -> HTMLResponse:
 def ui_pga_dev():
     html_content = UI_PGA_DEV_PATH.read_text(encoding="utf-8")
 
-    html_content = re.sub(
-        r'href="/static/css/pga_dev\.css(\?v=[^"]*)?',
-        f'href="/static/css/pga_dev.css?v={APP_VERSION}',
-        html_content,
-    )
-    html_content = re.sub(
-        r'src="/static/js/pga_dev\.js(\?v=[^"]*)?',
-        f'src="/static/js/pga_dev.js?v={APP_VERSION}',
-        html_content,
-    )
+    html_content = version_pga_assets(html_content, APP_VERSION)
     html_content = html_content.replace('content=""', f'content="{APP_VERSION}"')
 
     return HTMLResponse(
