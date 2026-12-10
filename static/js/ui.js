@@ -561,14 +561,10 @@ function setScoreStatus(message = "", loading = false) {
   el.hidden = !message;
 }
 
-function clearTableForFullLoad() {
+function clearScoreboardForFullLoad() {
   lastLiveSlate = null;
-  const tbl = $("tbl");
-  const tbody = $("tbody");
   const board = $("cardBoard");
   const count = $("countLine");
-  if (tbl) tbl.style.display = "none";
-  if (tbody) tbody.innerHTML = "";
   if (board) {
     board.innerHTML = "";
     board.style.display = "none";
@@ -610,12 +606,6 @@ function refreshVisibleView(event) {
 // =====================================================
 // Formatting + date helpers
 // =====================================================
-function fmtNum(v, digits = 0) {
-  if (v === null || v === undefined || v === "") return "—";
-  const n = Number(v);
-  return Number.isFinite(n) ? n.toFixed(digits) : "—";
-}
-
 function fmtPct(v, digits = 0) {
   if (v === null || v === undefined || v === "") return "—";
   const n = Number(v);
@@ -677,29 +667,6 @@ function winnerWP(g) {
   return Math.max(home, away);
 }
 
-function fmtPred(g) {
-  const st = String(g.status_state || "").toLowerCase();
-
-  // Live or Final: use ESPN scores
-  if (st === "in" || st === "post") {
-    const a = (g.away_score === null || g.away_score === undefined) ? "—" : String(g.away_score);
-    const h = (g.home_score === null || g.home_score === undefined) ? "—" : String(g.home_score);
-    const detail = String(g.status_detail || "").trim();
-    return detail ? `${a}-${h} (${detail})` : `${a}-${h}`;
-  }
-
-  // Pregame: use the Torvik projection if present
-  if (g.kp_home_pred == null || g.kp_away_pred == null || g.kp_home_wp == null) return "—";
-
-  const homeWP = Number(g.kp_home_wp);
-  const awayWP = 100 - homeWP;
-
-  if (homeWP >= 50) {
-    return `${String(g.home)} ${String(g.kp_home_pred)}-${String(g.kp_away_pred)} (${fmtPct(homeWP, 0)})`;
-  }
-  return `${String(g.away)} ${String(g.kp_away_pred)}-${String(g.kp_home_pred)} (${fmtPct(awayWP, 0)})`;
-}
-
 function roundedThrill(game) {
   return Number.isFinite(game.kp_thrill) ? Math.round(game.kp_thrill) : NaN;
 }
@@ -739,23 +706,6 @@ function buildFootballTeamWithLogo(teamName, logoUrl) {
   wrap.appendChild(txt);
 
   return wrap;
-}
-
-function buildCfbMatchupBlock(g) {
-  const container = document.createElement("div");
-  container.className = "cfb-matchup-block";
-
-  const awayRow = document.createElement("div");
-  awayRow.className = "cfb-matchup-row";
-  awayRow.appendChild(buildFootballTeamWithLogo(rankedTeamName(g, "away"), g.away_logo));
-
-  const homeRow = document.createElement("div");
-  homeRow.className = "cfb-matchup-row";
-  homeRow.appendChild(buildFootballTeamWithLogo(rankedTeamName(g, "home"), g.home_logo));
-
-  container.appendChild(awayRow);
-  container.appendChild(homeRow);
-  return container;
 }
 
 function keepFootballSituation(game, previous) {
@@ -1101,93 +1051,9 @@ function sortGames(games) {
   return [...games].sort(compareWithLiveOverride);
 }
 
-function setHeaderLabels() {
-  const thTime = document.querySelector('th[data-sort="time"]');
-  const thKp = document.querySelector('th[data-sort="kp"]');
-  const thThrill = document.querySelector('th[data-sort="thrill"]');
-
-  if (thTime) thTime.textContent = "Start (Local)";
-  if (thKp) thKp.textContent = "Projection";
-  if (thThrill) thThrill.textContent = "Thrill";
-
-  const arrow = state.sort.dir === "asc" ? " ▲" : " ▼";
-  if (state.sort.key === "time" && thTime) thTime.textContent += arrow;
-  if (state.sort.key === "kp" && thKp) thKp.textContent += arrow;
-  if (state.sort.key === "thrill" && thThrill) thThrill.textContent += arrow;
-}
-
 // =====================================================
 // Rendering
 // =====================================================
-function renderTable(games) {
-  const tbody = $("tbody");
-  if (!tbody) return;
-
-  tbody.innerHTML = "";
-
-  for (const g of games) {
-    const tr = document.createElement("tr");
-
-    const start = document.createElement("td");
-    start.className = "nowrap";
-    start.textContent = formatLocalTime(g.start_utc);
-    tr.appendChild(start);
-
-    const matchup = document.createElement("td");
-    matchup.className = "matchup";
-
-    const href = g.url || "";
-    const hasTeamLogos = !!(g.away_logo || g.home_logo);
-
-    if (state.sport === "cfb" && hasTeamLogos) {
-      const matchupBlock = buildCfbMatchupBlock(g);
-      if (href) {
-        const a = document.createElement("a");
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.appendChild(matchupBlock);
-        matchup.appendChild(a);
-      } else {
-        matchup.appendChild(matchupBlock);
-      }
-    } else {
-      if (href) {
-        const a = document.createElement("a");
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.textContent = `${rankedTeamName(g, "away")} @ ${rankedTeamName(g, "home")}`;
-        matchup.appendChild(a);
-      } else {
-        matchup.textContent = `${rankedTeamName(g, "away")} @ ${rankedTeamName(g, "home")}`;
-      }
-    }
-    tr.appendChild(matchup);
-
-    const network = document.createElement("td");
-    network.className = "network";
-    network.textContent = g.network || "";
-    tr.appendChild(network);
-
-    const kp = document.createElement("td");
-    kp.className = "kp";
-    kp.textContent = fmtPred(g);
-    tr.appendChild(kp);
-
-    const thrill = document.createElement("td");
-    const score = roundedThrill(g);
-    thrill.className = "thrill " + thrillTier(score);
-    thrill.textContent = Number.isFinite(score) ? String(score) : "—";
-    tr.appendChild(thrill);
-
-    tbody.appendChild(tr);
-  }
-
-  const tbl = $("tbl");
-  if (tbl) tbl.style.display = "table";
-}
-
 function renderCards(games) {
   const board = $("cardBoard");
   if (!board) return;
@@ -1204,8 +1070,6 @@ function renderCards(games) {
     const sportLabel = SPORT_LABELS[state.sport];
     board.innerHTML = `<div class="muted">No ${sportLabel} games for this date.</div>`;
     board.style.display = "block";
-    const tbl = $("tbl");
-    if (tbl) tbl.style.display = "none";
     restoreGameDetailsFocus(focusKey);
     return;
   }
@@ -1381,8 +1245,6 @@ function renderCards(games) {
   board.style.display = "grid";
   restoreGameDetailsFocus(focusKey);
 
-  const tbl = $("tbl");
-  if (tbl) tbl.style.display = "none";
 }
 
 function mlbHrefFromGame(game) {
@@ -1709,8 +1571,6 @@ function renderMlbCards(games) {
   if (!sorted.length) {
     board.innerHTML = `<div class="muted">No MLB games for this date.</div>`;
     board.style.display = "block";
-    const tbl = $("tbl");
-    if (tbl) tbl.style.display = "none";
     restoreGameDetailsFocus(focusKey);
     return;
   }
@@ -1924,8 +1784,6 @@ function renderMlbCards(games) {
   board.style.display = "grid";
   restoreGameDetailsFocus(focusKey);
 
-  const tbl = $("tbl");
-  if (tbl) tbl.style.display = "none";
 }
 
 // =====================================================
@@ -2080,7 +1938,6 @@ function sortNflWeekGames(games, currentWeek) {
 }
 
 function applySortAndRender() {
-  setHeaderLabels();
   const filtered = applyFilters(state.games);
   updateCountLine(filtered.length, state.games.length);
   if (state.sport === "nfl") {
@@ -2093,27 +1950,6 @@ function applySortAndRender() {
 // =====================================================
 // Wiring (events)
 // =====================================================
-function wireSorting() {
-  const headers = document.querySelectorAll("th[data-sort]");
-  headers.forEach((th) => {
-    th.style.cursor = "pointer";
-    th.title = "Click to sort";
-
-    th.addEventListener("click", () => {
-      const key = th.getAttribute("data-sort");
-
-      if (state.sort.key === key) {
-        state.sort.dir = state.sort.dir === "asc" ? "desc" : "asc";
-      } else {
-        state.sort.key = key;
-        state.sort.dir = key === "time" ? "asc" : "desc";
-      }
-
-      applySortAndRender();
-    });
-  });
-}
-
 function wireFilters() {
   $("cfbDivision")?.addEventListener("change", (event) => {
     state.filters.cfb.division = event.target.value;
@@ -2654,7 +2490,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
       state.viewKey = "";
       setPollingMode("off");
       clearError();
-      clearTableForFullLoad();
+      clearScoreboardForFullLoad();
     }
     if ($("liveSlateHeading")) $("liveSlateHeading").hidden = true;
     const canLoadPreferences = $("preferencesStatus")?.hidden !== false;
@@ -2719,7 +2555,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     state.hasData = false;
     state.predictionsAvailable = false;
     setPollingMode("off");
-    clearTableForFullLoad();
+    clearScoreboardForFullLoad();
     if (sport === "live" && $("liveSlateHeading")) $("liveSlateHeading").hidden = true;
     if (sport === "pga") resetPgaLeaderboard();
     if (sport === "mlb") state.mlbGames = [];
@@ -2853,9 +2689,8 @@ async function checkAndHandleVersionUpdate() {
       reloadUrl.searchParams.set("t", String(Date.now()));
       window.location.href = reloadUrl.href;
     }
-  } catch (err) {
-    // Silent fail - don't block app if version check fails
-    console.debug('Version check failed (non-blocking):', err);
+  } catch {
+    // Continue using the loaded scoreboard if the version check fails.
   }
 }
 
@@ -2887,7 +2722,6 @@ function boot() {
       syncScoreboardPreferences(true);
     }
   });
-  wireSorting();
   wireFilters();
   wireNflWeekNavigation();
 

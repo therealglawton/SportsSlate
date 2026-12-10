@@ -881,7 +881,6 @@ td.kp, td.thrill { text-align: right; font-variant-numeric: tabular-nums; }
 
 html.future th.kp,
 html.future td.kp,
-html.future th[data-sort="thrill"],
 html.future td.thrill {
   display: none;
 }
@@ -2271,19 +2270,6 @@ html:not(.expanded-game-cards) .live-now-football .live-now-ball-position {
   font-size: 18px;
   font-weight: 900;
   color: #111827;
-}
-
-.cfb-matchup-block {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 3px;
-  text-align: left;
-}
-
-.cfb-matchup-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .matchup-score-team {
