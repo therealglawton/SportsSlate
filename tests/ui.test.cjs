@@ -365,6 +365,7 @@ test("signed-in preferences import guest choices, retry edits, and restore guest
       globalThis.localStorage = {
         getItem: (key) => local[key] ?? null,
         setItem: (key, value) => { local[key] = value; },
+        removeItem: key => { delete local[key]; },
       };
       globalThis.fetch = async (url, options) => {
         const changes = options.body && JSON.parse(options.body);
@@ -830,4 +831,54 @@ test("Live Now survives failed or slow account checks and late sign-in", async (
       "/api/live?date=2025-11-15&sport=nhl",
     ]);
   }
+});
+
+test("verified preferences start live scores immediately and stay separate from guests", async () => {
+  const local = new Map();
+  const storage = {
+    getItem: key => local.get(key) ?? null,
+    setItem: (key, value) => local.set(key, value),
+    removeItem: key => local.delete(key),
+  };
+  function launch() {
+    const context = loadUi();
+    context.localStorage = storage;
+    vm.runInContext(`
+      todayIsoLocal = () => "2025-11-15";
+      clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderSportTabs = renderLiveSlate = () => {};
+      const urls = [];
+      fetchScoreData = async url => { urls.push(url); return { live: [] }; };
+      applyScoreboardPreferences(initialPreferences(true), true);
+    `, context);
+    return code => vm.runInContext(code, context);
+  }
+  const first = launch();
+  assert.equal(first("waitingForLivePreferences"), true);
+  await first(`
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({
+      preferences: { visible_sports: ["nba"], live_major_only: true, secret: "omit" }
+    }) });
+    setScoreboardPreferencesAccount({id:"first"})
+  `);
+  assert.equal(local.size, 1);
+  assert.ok(!local.get("sportsSlate_lastPreferences").includes("omit"));
+  const next = launch();
+  await next("loadGames()");
+  assert.equal(next("urls[0]"), "/api/live?date=2025-11-15&major_only=true&sport=nba");
+  next("showLivePreferencesError()");
+  assert.equal(next("state.visibleSports.join()"), "nba");
+  await next(`
+    globalThis.fetch = async () => ({ok: true, json: async () => ({preferences:{visible_sports:["nhl"]}})});
+    setScoreboardPreferencesAccount({id:"first"})
+  `);
+  assert.equal(next("urls.at(-1)"), "/api/live?date=2025-11-15&sport=nhl");
+  assert.equal(local.size, 1);
+  const switched = launch();
+  await switched("globalThis.fetch = async () => ({ok:false}); setScoreboardPreferencesAccount({id:'second'})");
+  assert.equal(local.size, 0);
+  assert.equal(switched("state.visibleSports === ALL_SPORTS"), true);
+  next("setScoreboardPreferencesAccount(null)");
+  assert.equal(local.size, 0);
+  local.set("sportsSlate_lastPreferences", "{");
+  assert.equal(launch()("waitingForLivePreferences"), true);
 });

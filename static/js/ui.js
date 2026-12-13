@@ -113,6 +113,49 @@ function getPersistedVisibleSports(fallback = ALL_SPORTS) {
   return fallback;
 }
 
+// One display-only snapshot. Never use it to authenticate or initialize an account.
+const preferenceKey = scoreboardStorageKey("lastPreferences");
+let restoredAccount = null;
+
+function rememberPreferences(id, saved) {
+  try {
+    if (!id) {
+      localStorage.removeItem(preferenceKey);
+      return;
+    }
+    const { visible_sports, live_major_only, game_card_view, cbb_min_thrill,
+      cbb_conference, cfb_conference, cfb_division } = saved;
+    localStorage.setItem(preferenceKey, JSON.stringify({ id, preferences: {
+      visible_sports, live_major_only, game_card_view, cbb_min_thrill,
+      cbb_conference, cfb_conference, cfb_division,
+    } }));
+  } catch {
+    // Storage may be disabled or full. Account sync still works.
+  }
+}
+
+function initialPreferences(accountsEnabled) {
+  waitingForLivePreferences = accountsEnabled;
+  restoredAccount = null;
+  if (accountsEnabled) {
+    try {
+      const { id, preferences } = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
+      const sports = preferences?.visible_sports;
+      if (typeof id === "string" && id && preferences && typeof preferences === "object"
+          && !Array.isArray(preferences)
+          && (sports == null || (Array.isArray(sports) && sports.length
+              && sports.every(sport => ALL_SPORTS.includes(sport))))) {
+        restoredAccount = id;
+        waitingForLivePreferences = false;
+        return preferences;
+      }
+    } catch {
+      // Missing or unreadable storage uses the normal first-launch path.
+    }
+  }
+  return guestScoreboardPreferences();
+}
+
 let preferenceSync = null;
 let waitingForLivePreferences = false;
 
@@ -149,7 +192,7 @@ function setGameCardView(view) {
   document.documentElement.classList.toggle("expanded-game-cards", state.gameCardView === "expanded");
 }
 
-function applyScoreboardPreferences(preferences) {
+function applyScoreboardPreferences(preferences, initial = false) {
   setGameCardView(preferences.game_card_view);
   const visibleSports = preferences.visible_sports ?? ALL_SPORTS;
   const sportsChanged = state.visibleSports.join(",") !== visibleSports.join(",");
@@ -171,6 +214,7 @@ function applyScoreboardPreferences(preferences) {
   if ($("minThrill")) $("minThrill").value = String(cbb.minThrill);
   if ($("cfbDivision")) $("cfbDivision").value = cfb.division;
 
+  if (initial) return;
   if (sportsChanged && SPORT_TABS[state.sport] && !visibleSports.includes(state.sport)) {
     setSport(visibleSports[0]);
     return;
@@ -185,7 +229,13 @@ function applyScoreboardPreferences(preferences) {
 }
 
 function setScoreboardPreferencesAccount(user) {
+  const changedAccount = restoredAccount && restoredAccount !== user?.id;
+  restoredAccount = null;
+  if (!user || changedAccount || (preferenceSync && preferenceSync.id !== user.id)) {
+    rememberPreferences(null);
+  }
   if (!user && !preferenceSync) {
+    if (changedAccount) applyScoreboardPreferences(guestScoreboardPreferences());
     setPreferenceSyncError(false);
     finishLivePreferencesCheck();
     return;
@@ -194,11 +244,11 @@ function setScoreboardPreferencesAccount(user) {
   const previous = preferenceSync;
   preferenceSync = user ? { id: user.id, loaded: false, running: false, pending: {} } : null;
   setPreferenceSyncError(false);
-  if (preferenceSync && (waitingForLivePreferences || previous)) {
+  if (preferenceSync && (waitingForLivePreferences || previous || changedAccount)) {
     waitingForLivePreferences = true;
     if (state.sport === "live") loadGames();
   }
-  if (previous) applyScoreboardPreferences(guestScoreboardPreferences());
+  if (previous || changedAccount) applyScoreboardPreferences(guestScoreboardPreferences());
   if (preferenceSync) return syncScoreboardPreferences();
   finishLivePreferencesCheck();
 }
@@ -245,6 +295,7 @@ async function syncScoreboardPreferences(refresh = false) {
         if (sync !== preferenceSync) return;
       }
       sync.loaded = true;
+      rememberPreferences(sync.id, saved);
       applyScoreboardPreferences({ ...saved, ...sync.pending });
       finishLivePreferencesCheck();
     }
@@ -254,6 +305,7 @@ async function syncScoreboardPreferences(refresh = false) {
       const saved = await requestScoreboardPreferences(sync, changes);
       if (sync !== preferenceSync) return;
       changes = null;
+      rememberPreferences(sync.id, saved);
       applyScoreboardPreferences({ ...saved, ...sync.pending });
     }
     setPreferenceSyncError(false);
@@ -273,6 +325,7 @@ function saveScoreboardPreferences(changes) {
     Object.assign(preferenceSync.pending, changes);
     return syncScoreboardPreferences();
   }
+  if (restoredAccount) return;
   try {
     if ("visible_sports" in changes) {
       localStorage.setItem(STORAGE_KEY_VISIBLE_SPORTS, JSON.stringify(changes.visible_sports));
@@ -2866,13 +2919,10 @@ function boot() {
   checkAndHandleVersionUpdate();
   
   const accountBar = $("accountBar");
-  waitingForLivePreferences = Boolean(accountBar && !accountBar.hidden);
+  const initial = initialPreferences(Boolean(accountBar && !accountBar.hidden));
   // A slow account service must not block public scores indefinitely.
   if (waitingForLivePreferences) setTimeout(finishLivePreferencesCheck, 2500);
-  const guestPreferences = guestScoreboardPreferences();
-  state.visibleSports = guestPreferences.visible_sports ?? ALL_SPORTS;
-  state.liveMajorOnly = guestPreferences.live_major_only ?? false;
-  setGameCardView(guestPreferences.game_card_view);
+  applyScoreboardPreferences(initial, true);
   wireTabs();
   wireSportPicker();
   wireGameDetails();
