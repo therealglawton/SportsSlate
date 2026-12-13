@@ -10,8 +10,11 @@ from pathlib import Path
 import os
 import re
 import requests
+from fastapi.exception_handlers import http_exception_handler
+from fastapi import Request
+from services.profile_limits import ProfileRateLimited
 from routers.accounts import configure_accounts
-from routers.explore import create_explore_router
+from routers.explore import TEMPLATES, create_explore_router
 from utils.dates import TZ, today_yyyymmdd_eastern
 from services.espn import urls_by_event_id
 from services.build import build_games_for_date
@@ -30,6 +33,21 @@ ACCOUNTS_ENABLED = configure_accounts(app)
 VERSION_PATH = Path(__file__).with_name("version.txt")
 APP_VERSION = VERSION_PATH.read_text(encoding="utf-8").strip() if VERSION_PATH.exists() else "unknown"
 app.include_router(create_explore_router(APP_VERSION, accounts_enabled=ACCOUNTS_ENABLED))
+
+@app.exception_handler(ProfileRateLimited)
+async def profile_wait(request: Request, exc: ProfileRateLimited):
+    if "text/html" not in request.headers.get("accept", "").lower():
+        return await http_exception_handler(request, exc)
+    # Installed WKWebView builds cancel every main-frame HTTP error before
+    # rendering its body. Only change presentation, never profile admission.
+    agent = request.headers.get("user-agent", "")
+    webview = "AppleWebKit/" in agent and "Mobile/" in agent and "Safari/" not in agent
+    return TEMPLATES.TemplateResponse(
+        request=request, name="profile_wait.html", context={"delay": exc.delay},
+        status_code=200 if webview else 429,
+        headers={**exc.headers, "X-Robots-Tag": "noindex", "Vary": "Accept, User-Agent"},
+    )
+
 
 # static
 STATIC_DIR = Path(__file__).with_name("static")

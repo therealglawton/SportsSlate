@@ -78,3 +78,23 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(len(output.output), 1)
             self.assertIn(label, output.output[0])
             self.assertNotIn("private", output.output[0])
+
+    def test_webview_can_render_wait_page_without_bypassing_limit(self):
+        guard = ProfileLimits()
+        agent = "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+        with (patch("services.profile_limits.limits", guard),
+              patch("routers.explore.get_player") as player,
+              patch("services.profile_limits.monotonic", return_value=guard.global_bucket[1])):
+            for _ in range(12):
+                guard.enter("testclient")
+                guard.leave()
+            client = TestClient(app)
+            for ua, status in [(agent, 200), (agent + " Safari/604.1", 429)]:
+                response = client.get("/players/cbb/123", headers={"Accept": "text/html", "User-Agent": ua})
+                self.assertEqual(response.status_code, status)
+                self.assertIn("Try again in a moment", response.text)
+                self.assertNotIn("offline", response.text)
+                self.assertEqual(response.headers["retry-after"], "6")
+                self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(client.get("/players/cbb/123").status_code, 429)
+            player.assert_not_called()

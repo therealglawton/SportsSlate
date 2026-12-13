@@ -882,3 +882,25 @@ test("verified preferences start live scores immediately and stay separate from 
   local.set("sportsSlate_lastPreferences", "{");
   assert.equal(launch()("waitingForLivePreferences"), true);
 });
+
+test("profile cooldown enables retry without automatically requesting another page", () => {
+  const html = fs.readFileSync("templates/profile_wait.html", "utf8");
+  const script = html.split("<script>")[1].split("</script>")[0].replace("{{ delay }}", "3");
+  let now = 0, tick, reloads = 0;
+  const retry = {};
+  vm.runInNewContext(script, {
+    document: { getElementById: id => id === "retry" ? retry : {} },
+    history: { length: 1 },
+    location: { reload: () => reloads++ },
+    Date: { now: () => now },
+    setTimeout: fn => { tick = fn; },
+  });
+  assert.equal(retry.disabled, true);
+  assert.equal(retry.textContent, "Try again in 3s");
+  now = 3000;
+  tick();
+  assert.equal(retry.disabled, false);
+  assert.equal(reloads, 0);
+  retry.onclick();
+  assert.equal(reloads, 1);
+});

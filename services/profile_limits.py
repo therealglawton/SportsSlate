@@ -7,6 +7,13 @@ from time import monotonic
 from fastapi import HTTPException, Request
 
 
+class ProfileRateLimited(HTTPException):
+    def __init__(self, delay):
+        self.delay = delay
+        super().__init__(429, "Too many profile requests. Try again shortly.",
+                         headers={"Retry-After": str(delay), "Cache-Control": "no-store"})
+
+
 class ProfileLimits:
     def __init__(self):
         self.lock = Lock()
@@ -23,8 +30,7 @@ class ProfileLimits:
             shared = min(24, total + (now - updated))
             if available < 1 or shared < 1 or self.active >= 4:
                 delay = max(1, ceil((1 - available) * 6))
-                raise HTTPException(429, "Too many profile requests. Try again shortly.",
-                                    headers={"Retry-After": str(delay), "Cache-Control": "no-store"})
+                raise ProfileRateLimited(delay)
             self.global_bucket = (shared - 1, now)
             self.clients[host] = (available - 1, now)
             self.clients.move_to_end(host)
