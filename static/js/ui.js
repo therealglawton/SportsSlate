@@ -123,9 +123,8 @@ function finishLivePreferencesCheck() {
 }
 
 function showLivePreferencesError() {
-  if (!waitingForLivePreferences) return;
   setPreferenceSyncError(true);
-  if (state.sport === "live") setScoreStatus("");
+  finishLivePreferencesCheck();
 }
 
 function guestScoreboardPreferences() {
@@ -195,7 +194,7 @@ function setScoreboardPreferencesAccount(user) {
   const previous = preferenceSync;
   preferenceSync = user ? { id: user.id, loaded: false, running: false, pending: {} } : null;
   setPreferenceSyncError(false);
-  if (preferenceSync) {
+  if (preferenceSync && (waitingForLivePreferences || previous)) {
     waitingForLivePreferences = true;
     if (state.sport === "live") loadGames();
   }
@@ -2868,6 +2867,8 @@ function boot() {
   
   const accountBar = $("accountBar");
   waitingForLivePreferences = Boolean(accountBar && !accountBar.hidden);
+  // A slow account service must not block public scores indefinitely.
+  if (waitingForLivePreferences) setTimeout(finishLivePreferencesCheck, 2500);
   const guestPreferences = guestScoreboardPreferences();
   state.visibleSports = guestPreferences.visible_sports ?? ALL_SPORTS;
   state.liveMajorOnly = guestPreferences.live_major_only ?? false;
@@ -2881,7 +2882,7 @@ function boot() {
   });
   window.addEventListener("online", () => syncScoreboardPreferences(true));
   $("retryPreferences")?.addEventListener("click", () => {
-    if (waitingForLivePreferences && !preferenceSync) {
+    if (!preferenceSync) {
       document.dispatchEvent(new Event("sportsslate:refresh-account"));
     } else {
       syncScoreboardPreferences(true);

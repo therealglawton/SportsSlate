@@ -805,3 +805,29 @@ test("game alerts in the iPhone app ask for notification permission before savin
   assert.equal(requests.filter(([path]) => path === "/api/account/push/devices").at(-1)[2],
     JSON.stringify({ token: "cd".repeat(32), environment: "production" }));
 });
+
+test("Live Now survives failed or slow account checks and late sign-in", async () => {
+  for (const release of ["showLivePreferencesError", "finishLivePreferencesCheck"]) {
+    const context = loadUi();
+    const result = await vm.runInContext(`
+      (async () => {
+        waitingForLivePreferences = true;
+        state.sport = "live";
+        state.visibleSports = ["nba"];
+        todayIsoLocal = () => "2025-11-15";
+        clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderSportTabs = renderLiveSlate = () => {};
+        const urls = [];
+        fetchScoreData = async url => { urls.push(url); return { live: [] }; };
+        ${release}();
+        finishLivePreferencesCheck();
+        globalThis.fetch = async () => ({ ok: true, json: async () => ({ preferences: { visible_sports: ["nhl"] } }) });
+        await setScoreboardPreferencesAccount({ id: "late" });
+        return JSON.stringify(urls);
+      })()
+    `, context);
+    assert.deepEqual(JSON.parse(result), [
+      "/api/live?date=2025-11-15&sport=nba",
+      "/api/live?date=2025-11-15&sport=nhl",
+    ]);
+  }
+});

@@ -1,4 +1,5 @@
 import logging
+import sys
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -23,11 +24,24 @@ class Snapshot:
         return {"fetched_at": self.fetched_at, "stale": self.stale}
 
 
+def _payload_size(data: Any) -> int:
+    """Estimate retained JSON memory, conservatively counting shared values twice."""
+    size = sys.getsizeof(data)
+    if isinstance(data, dict):
+        size += sum(sys.getsizeof(k) + _payload_size(v) for k, v in data.items())
+    elif isinstance(data, (tuple, list)):
+        size += sum(_payload_size(v) for v in data)
+    return size
+
+
 class SnapshotCache:
     """Share recent upstream responses and serve the last good one on a short outage."""
 
-    def __init__(self, capacity: int = 256):
+    def __init__(self, capacity: int = 64, max_bytes: int = 64 * 1024 * 1024):
         self.capacity = capacity
+        self.max_bytes = max_bytes
+        self.used_bytes = 0
+        self.sizes: dict[tuple, int] = {}
         self.entries: OrderedDict[tuple, tuple[Snapshot, float]] = OrderedDict()
         self.guard = Lock()
         self.refresh_locks = [Lock() for _ in range(64)]
@@ -62,11 +76,18 @@ class SnapshotCache:
             return snapshot
 
     def _store(self, key: tuple, snapshot: Snapshot, retry_at: float = 0) -> None:
+        size = _payload_size(snapshot.data)
         with self.guard:
+            self.entries.pop(key, None)
+            self.used_bytes -= self.sizes.pop(key, 0)
+            if size > self.max_bytes:
+                return
             self.entries[key] = (snapshot, retry_at)
-            self.entries.move_to_end(key)
-            if len(self.entries) > self.capacity:
-                self.entries.popitem(last=False)
+            self.sizes[key] = size
+            self.used_bytes += size
+            while self.entries and (len(self.entries) > self.capacity or self.used_bytes > self.max_bytes):
+                oldest, _ = self.entries.popitem(last=False)
+                self.used_bytes -= self.sizes.pop(oldest)
 
 
 snapshots = SnapshotCache()
