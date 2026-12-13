@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app import app
 from services import directory_search, explore, game_details, rankings
+from services.profile_limits import ProfileLimits
 from services.snapshots import Snapshot, SnapshotCache
 
 
@@ -14,6 +15,7 @@ HARDIN_SIMMONS = {"id": "2187", "displayName": "Hardin-Simmons Cowboys"}
 
 class ExploreTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("services.profile_limits.limits", ProfileLimits()))
         self.client = TestClient(app)
 
     def test_team_stats_uses_requested_season_and_keeps_zero_values(self):

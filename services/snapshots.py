@@ -1,7 +1,7 @@
 import logging
 import sys
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from threading import Lock
@@ -37,7 +37,9 @@ def _payload_size(data: Any) -> int:
 class SnapshotCache:
     """Share recent upstream responses and serve the last good one on a short outage."""
 
-    def __init__(self, capacity: int = 64, max_bytes: int = 64 * 1024 * 1024):
+    def __init__(self, capacity: int = 64, max_bytes: int = 64 * 1024 * 1024, *, name=None):
+        self.name = name
+        self.next_report = 0
         self.capacity = capacity
         self.max_bytes = max_bytes
         self.used_bytes = 0
@@ -88,9 +90,20 @@ class SnapshotCache:
             while self.entries and (len(self.entries) > self.capacity or self.used_bytes > self.max_bytes):
                 oldest, _ = self.entries.popitem(last=False)
                 self.used_bytes -= self.sizes.pop(oldest)
+            if self.name and time.monotonic() >= self.next_report:
+                self.next_report = time.monotonic() + 60
+                categories = Counter()
+                for cache_key, weight in self.sizes.items():
+                    # Directory keys contain search text. Only log fixed categories.
+                    category = cache_key[0] if self.name in ("feeds", "explore") else self.name
+                    categories[category] += weight
+                logging.getLogger("uvicorn.error").info(
+                    "cache_memory pool=%s entries=%d estimated_bytes=%d budget_bytes=%d categories=%s",
+                    self.name, len(self.entries), self.used_bytes, self.max_bytes, dict(categories),
+                )
 
 
-snapshots = SnapshotCache()
+snapshots = SnapshotCache(max_bytes=48 * 1024 * 1024, name="feeds")
 
 
 def validate_scoreboard(payload: object) -> dict:

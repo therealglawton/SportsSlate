@@ -3,10 +3,11 @@ import re
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Path as PathParam, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from services.profile_limits import admit_profile
 from services.explore import (
     FOOTBALL_DIVISIONS, WILD_CARD_FIRST_SEED, ExploreSport, FeedUnavailable, LEAGUES, PlayerSport,
     get_golfer_activity, get_player, get_player_log, get_standings, get_team,
@@ -63,6 +64,10 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
             },
             status_code=status, headers={"Cache-Control": "no-cache"},
         )
+
+    @router.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+    async def robots():
+        return "User-agent: *\nDisallow: /players/\nDisallow: /teams/\nDisallow: /api/\nDisallow: /games\nDisallow: /ui?\n"
 
     @router.get("/explore", include_in_schema=False)
     def explore(request: Request, q: str = Query(default="", max_length=80)):
@@ -137,7 +142,7 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
         return page(request, "rankings", title="Rankings", sport=sport, polls=polls, poll=selected,
                     data=data, error=error)
 
-    @router.get("/teams/{sport}/{team_id}", include_in_schema=False)
+    @router.get("/teams/{sport}/{team_id}", include_in_schema=False, dependencies=[Depends(admit_profile)])
     def team(
         request: Request, sport: ExploreSport, team_id: str = PathParam(pattern=ID_PATTERN),
         tab: Literal["schedule", "roster", "stats"] = "schedule",
@@ -167,7 +172,7 @@ def create_explore_router(version: str, *, accounts_enabled: bool) -> APIRouter:
         return page(request, "team", title=data["team"]["name"], sport=sport, data=data, tab=tab,
                     game_back=game_back, team_game_back=bool(game_back), team_context=team_context)
 
-    @router.get("/players/{sport}/{player_id}", include_in_schema=False)
+    @router.get("/players/{sport}/{player_id}", include_in_schema=False, dependencies=[Depends(admit_profile)])
     def player(
         request: Request, sport: PlayerSport, player_id: str = PathParam(pattern=ID_PATTERN),
         team: str = Query(default="", pattern=r"^(?:[0-9]{1,20})?$"),

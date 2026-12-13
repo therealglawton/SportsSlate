@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from services.espn import ESPN_TEAMS_URLS
-from services.snapshots import snapshots
+from services.snapshots import SnapshotCache
 from utils.dates import TZ
 
 
@@ -49,6 +49,10 @@ def numeric_id(value) -> str:
     return value if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value) else ""
 
 
+# Profile scans must not evict live scoreboard data or contend for its refresh locks.
+snapshots = SnapshotCache(capacity=32, max_bytes=16 * 1024 * 1024, name="explore")
+
+
 def _feed(url: str, *, ttl: int, **params) -> dict | None:
     def fetch():
         response = requests.get(url, params=params or None, timeout=5)
@@ -61,7 +65,8 @@ def _feed(url: str, *, ttl: int, **params) -> dict | None:
         return data
 
     try:
-        return snapshots.get(("explore", url, tuple(sorted(params.items()))), fetch, ttl, max_stale=7200).data
+        category = "players" if "/athletes/" in url else "teams" if "/teams/" in url else "standings"
+        return snapshots.get((category, url, tuple(sorted(params.items()))), fetch, ttl, max_stale=7200).data
     except (requests.RequestException, ValueError) as exc:
         logger.warning("ESPN Explore feed unavailable at %s (%s)", url, type(exc).__name__)
         raise FeedUnavailable from exc

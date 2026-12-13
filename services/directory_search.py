@@ -15,8 +15,8 @@ PGA_ATHLETES_URL = "https://sports.core.api.espn.com/v3/sports/golf/pga/athletes
 SPORT_BY_LEAGUE = {url.split("/")[-2]: sport for sport, url in ESPN_TEAMS_URLS.items()}
 GOLF_LEAGUES = {"pga", "eur"}
 PLAYER_ID = re.compile(r"(?:^|~)a:([0-9]{1,20})$")
-player_cache = SnapshotCache(capacity=256)
-golfer_cache = SnapshotCache(capacity=1)
+player_cache = SnapshotCache(capacity=256, max_bytes=4 * 1024 * 1024, name="player_search")
+golfer_cache = SnapshotCache(capacity=1, max_bytes=8 * 1024 * 1024, name="golfer_directory")
 player_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="player-directory")
 logger = logging.getLogger(__name__)
 
