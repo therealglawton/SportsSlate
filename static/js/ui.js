@@ -2847,6 +2847,45 @@ function slateStatus(data) {
   return messages.join(" ");
 }
 
+const lastScoreboardSlates = new Map();
+let favoritesSlate = null;
+let favoritesSlateRequest = null;
+
+function favoritesScoreboardBody() {
+  return JSON.stringify([...(favoriteState.items?.values() || [])]
+    .sort((a, b) => favoriteKey(a).localeCompare(favoriteKey(b)))
+    .map(({ sport, team_id, event_id, date }) => event_id ? { sport, event_id, date } : { sport, team_id }));
+}
+
+function favoritesSlateKey(body) {
+  return easternScheduleDate(Date.now()) + body;
+}
+
+function cachedFavoritesSlate(account, key) {
+  return favoritesSlate?.account === account && favoritesSlate.key === key ? favoritesSlate.data : null;
+}
+
+function fetchFavoritesSlate(account, key, body) {
+  if (favoritesSlateRequest?.account === account && favoritesSlateRequest.key === key) {
+    return favoritesSlateRequest.promise;
+  }
+  const request = { account, key };
+  request.promise = fetchScoreData("/api/favorites/scoreboard", 30000, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body,
+  }).then((data) => {
+    if (data.unavailable_sports?.length) throw new Error("Some favorites scores are temporarily unavailable.");
+    if (favoritesSlateRequest === request && favoriteState.account === account
+        && favoritesSlateKey(favoritesScoreboardBody()) === key) {
+      favoritesSlate = { account, key, data };
+    }
+    return data;
+  }).finally(() => {
+    if (favoritesSlateRequest === request) favoritesSlateRequest = null;
+  });
+  favoritesSlateRequest = request;
+  return request.promise;
+}
+
 async function loadGames(yyyymmdd = null, silent = false) {
   const sport = state.sport;
   if (sport === "live" && waitingForLivePreferences) {
@@ -2871,8 +2910,10 @@ async function loadGames(yyyymmdd = null, silent = false) {
   let url;
   let timeout;
   let idleMode = "idle";
-  let requestedFavorites = [];
-  let requestOptions;
+  const favoritesAccount = isFavorites ? favoriteState.account : null;
+  const favoritesBody = isFavorites ? favoritesScoreboardBody() : "";
+  const favoritesKey = isFavorites ? favoritesSlateKey(favoritesBody) : "";
+  const hasFavorites = isFavorites && favoritesBody !== "[]";
 
   if (sport === "live") {
     const query = new URLSearchParams({ date: today });
@@ -2887,15 +2928,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     url = "/pga/leaderboard?" + query.toString();
     if (date !== today) idleMode = "off";
   } else if (isFavorites) {
-    requestedFavorites = [...(favoriteState.items?.values() || [])]
-      .sort((a, b) => favoriteKey(a).localeCompare(favoriteKey(b)))
-      .map(({ sport, team_id, event_id, date }) => event_id ? { sport, event_id, date } : { sport, team_id });
     url = "/api/favorites/scoreboard";
-    timeout = 30000;
-    requestOptions = {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(requestedFavorites),
-    };
   } else if (sport === "nfl") {
     const anchor = yyyymmdd ? isoFromYYYYMMDD(yyyymmdd) : state.nflWeekDate;
     url = anchor ? "/api/nfl/scoreboard?date=" + encodeURIComponent(anchor) : "/api/nfl/scoreboard";
@@ -2915,7 +2948,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
     if (date !== today) idleMode = "off";
   }
 
-  const viewKey = url + (requestOptions?.body || "");
+  const viewKey = url + "|" + today + "|" + favoritesKey;
   if (state.viewKey !== viewKey) {
     state.viewKey = viewKey;
     state.hasData = false;
@@ -2931,6 +2964,13 @@ async function loadGames(yyyymmdd = null, silent = false) {
     }
   }
 
+  const cached = isFavorites ? cachedFavoritesSlate(favoritesAccount, favoritesKey)
+    : lastScoreboardSlates.get(viewKey);
+  const restored = !state.hasData && Boolean(cached);
+  if (restored) {
+    clearError();
+    renderSlate(cached, null, false);
+  }
   if (!state.hasData) {
     clearError();
     setScoreStatus(sport === "pga" ? "Loading leaderboard…" : "Loading scores…", true);
@@ -2939,10 +2979,13 @@ async function loadGames(yyyymmdd = null, silent = false) {
   state.loading = true;
   try {
     const noLeagues = sport === "live" && state.leagueSelectionMode === "automatic" && !state.visibleSports.length;
-    const data = noLeagues || (isFavorites && !requestedFavorites.length)
-      ? {} : await fetchScoreData(url, timeout, requestOptions);
+    const data = noLeagues || (isFavorites && !hasFavorites) ? {}
+      : isFavorites ? await fetchFavoritesSlate(favoritesAccount, favoritesKey, favoritesBody)
+      : await fetchScoreData(url, timeout);
     if (request !== state.latestRequest) return;
-    const scrollPosition = silent && sport !== "pga" && state.hasData ? captureScoreboardScroll() : null;
+    if (data.unavailable_sports?.length) throw new Error("Some scores are temporarily unavailable.");
+    const background = silent || restored;
+    const scrollPosition = background && sport !== "pga" && state.hasData ? captureScoreboardScroll() : null;
     clearError();
 
     if (data.snapshot?.stale && state.hasData) {
@@ -2951,17 +2994,39 @@ async function loadGames(yyyymmdd = null, silent = false) {
       return;
     }
 
+    renderSlate(data, scrollPosition, background);
+    if (!isFavorites && !noLeagues) {
+      lastScoreboardSlates.delete(viewKey);
+      lastScoreboardSlates.set(viewKey, data);
+      if (lastScoreboardSlates.size > 24) lastScoreboardSlates.delete(lastScoreboardSlates.keys().next().value);
+    }
+  } catch (error) {
+    if (request !== state.latestRequest) return;
+    if (state.hasData) {
+      setScoreStatus("Scores may be out of date. Showing the last available scores.");
+      if (isFavorites && state.timers.mode === "off") setPollingMode(idleMode);
+    }
+    else {
+      setScoreStatus("");
+      showError(error?.message || error);
+      setPollingMode(idleMode);
+    }
+  } finally {
+    if (request === state.latestRequest) state.loading = false;
+  }
+
+  function renderSlate(data, scrollPosition, background) {
     document.documentElement.classList.toggle("future", isSportSchedule && sport !== "mlb" && data.mode === "future");
     let pollMode = idleMode;
     if (sport === "live") {
       lastLiveSlate = data;
-      renderLiveSlate(data, silent && state.hasData ? heldLiveSlateOrder(data, scrollPosition?.order) : null);
-      if (!silent || !state.hasData) liveSlateReorder = { at: Date.now(), urgent: urgentLiveGames(data) };
+      renderLiveSlate(data, background && state.hasData ? heldLiveSlateOrder(data, scrollPosition?.order) : null);
+      if (!background || !state.hasData) liveSlateReorder = { at: Date.now(), urgent: urgentLiveGames(data) };
       if (data.live?.some((event) => event.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
     } else if (isFavorites) {
       renderLiveSlate(data);
-      if (!requestedFavorites.length) pollMode = "off";
+      if (!hasFavorites) pollMode = "off";
       else if (data.live?.some((game) => game.sport !== "pga")) pollMode = "live";
       else if (data.live?.length) pollMode = "golf";
     } else if (sport === "pga") {
@@ -3001,18 +3066,6 @@ async function loadGames(yyyymmdd = null, silent = false) {
     restoreScoreboardScroll(scrollPosition);
     state.hasData = true;
     setPollingMode(pollMode);
-  } catch (error) {
-    if (request !== state.latestRequest) return;
-    if (state.hasData) {
-      setScoreStatus("Scores may be out of date. Showing the last available scores.");
-    }
-    else {
-      setScoreStatus("");
-      showError(error?.message || error);
-      setPollingMode(idleMode);
-    }
-  } finally {
-    if (request === state.latestRequest) state.loading = false;
   }
 }
 

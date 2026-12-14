@@ -951,3 +951,67 @@ test("Automatic PGA requires a confirmed tee time in the local day", () => {
   `, context);
   assert.deepEqual(JSON.parse(result), [false, true, false, true]);
 });
+
+test("reopening Favorites renders the full saved slate before refreshing and keeps it on partial failure", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      const rendered = [], spinners = [];
+      clearError = clearTableForFullLoad = setPollingMode = restoreScoreboardScroll = () => {};
+      setScoreStatus = (message, loading) => { if (loading) spinners.push(message); };
+      renderLiveSlate = (data) => rendered.push([data.live?.length, data.upcoming?.length, data.results?.length]);
+      favoriteState.account = { id: "fan" };
+      favoriteState.items = new Map([["nba:1", { sport: "nba", team_id: "1" }]]);
+      state.sport = "favorites";
+      const complete = { live: [{ sport: "nba" }], upcoming: [{}], results: [{}] };
+      fetchScoreData = async () => complete;
+      await loadGames();
+      state.viewKey = "/api/live";
+      let finish;
+      fetchScoreData = () => new Promise(resolve => { finish = resolve; });
+      const reopen = loadGames();
+      const beforeRefresh = { rendered: rendered.slice(), spinnerCount: spinners.length };
+      finish({ live: [], upcoming: [], results: [], unavailable_sports: ["nba"] });
+      await reopen;
+      return JSON.stringify({ beforeRefresh, rendered, spinnerCount: spinners.length });
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {
+    beforeRefresh: { rendered: [[1, 1, 1], [1, 1, 1]], spinnerCount: 1 },
+    rendered: [[1, 1, 1], [1, 1, 1]], spinnerCount: 1,
+  });
+});
+
+test("Live Now and league dates reuse complete responses while a refresh is pending", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      const rendered = [], spinners = [];
+      clearError = clearTableForFullLoad = setPollingMode = restoreScoreboardScroll = () => {};
+      setScoreStatus = (message, loading) => { if (loading) spinners.push(message); };
+      captureScoreboardScroll = () => null;
+      renderLiveSlate = (data) => rendered.push(data.live[0].id);
+      applySortAndRender = () => rendered.push(state.games[0].event_id);
+      todayIsoLocal = () => "2026-12-14";
+      fetchScoreData = async (url) => url.startsWith("/api/live")
+        ? { live: [{ id: "live", sport: "nba" }] }
+        : { games: [{ event_id: url.includes("20261213") ? "previous" : "current" }] };
+      await loadGames();
+      state.sport = "nba";
+      await loadGames("20261214");
+      await loadGames("20261213");
+      const pending = [];
+      fetchScoreData = () => new Promise(resolve => pending.push(resolve));
+      const reopenDate = loadGames("20261214");
+      state.sport = "live";
+      const reopenLive = loadGames();
+      const beforeRefresh = { rendered: rendered.slice(), spinners: spinners.length };
+      pending[0]({ games: [{ event_id: "late-date" }] });
+      pending[1]({ live: [], unavailable_sports: ["nba"] });
+      await Promise.all([reopenDate, reopenLive]);
+      return JSON.stringify({ beforeRefresh, rendered });
+    })()
+  `, context);
+  const rendered = ["live", "current", "previous", "current", "live"];
+  assert.deepEqual(JSON.parse(result), { beforeRefresh: { rendered, spinners: 3 }, rendered });
+});

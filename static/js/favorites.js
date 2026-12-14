@@ -93,6 +93,7 @@ function setFavoritesAccount(user) {
   const previous = favoriteState.account;
   if (user && previous?.email === user.email) return;
   favoriteState.account = user;
+  favoritesSlate = favoritesSlateRequest = null;
   favoriteState.items = null;
   favoriteState.pending.clear();
   favoriteState.loadFailed = false;
