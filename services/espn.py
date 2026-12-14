@@ -1,8 +1,10 @@
 # services/espn.py
 import re
+from datetime import datetime
 
 import requests
 from fastapi import HTTPException
+from utils.dates import TZ
 from normalize import matchup_key
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
@@ -33,6 +35,21 @@ NCAA_VOLLEYBALL_TOURNAMENT = re.compile(
 def _scoreboard_url_for_sport(sport: str) -> str:
     return ESPN_SCOREBOARD_URLS.get(sport, ESPN_SCOREBOARD_URLS["cbb"])
 
+def _kickoff(event: dict):
+    competition = (event.get("competitions") or [{}])[0]
+    return competition.get("startDate") or competition.get("date") or event.get("date")
+
+
+def _eastern_kickoff_day(event: dict) -> str | None:
+    try:
+        kickoff = datetime.fromisoformat(_kickoff(event))
+    except (TypeError, ValueError):
+        return None
+    if kickoff.tzinfo is not None:
+        kickoff = kickoff.astimezone(TZ)
+    return kickoff.strftime("%Y%m%d")
+
+
 def fetch_scoreboard(date_espn: str, sport: str = "cbb", *, fbs_only: bool = False) -> dict:
     url = _scoreboard_url_for_sport(sport)
     params = {"dates": date_espn, "limit": 500}
@@ -42,7 +59,12 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb", *, fbs_only: bool = Fal
     elif sport == "cfb":
         # Group 80 is FBS. Group 99 also includes FCS, D-II and D-III.
         params["groups"] = 80 if fbs_only else 99
-    return request_scoreboard(url, params)
+    data = request_scoreboard(url, params)
+    # ESPN can return the entire bowl season for a single requested date.
+    if sport == "cfb" and re.fullmatch(r"\d{8}", date_espn):
+        events = [event for event in data["events"] if _eastern_kickoff_day(event) == date_espn]
+        return {**data, "events": events}
+    return data
 
 
 def request_scoreboard(url: str, params: dict) -> dict:
@@ -326,7 +348,7 @@ def parse_games(
                 away_score = score
                 away_conf = conf
 
-        start_utc = comp.get("startDate") or comp.get("date") or ev.get("date")
+        start_utc = _kickoff(ev)
         status = (comp.get("status") or {})
         stype = (status.get("type") or {})
         status_detail = stype.get("shortDetail") or ""

@@ -275,6 +275,19 @@ class ScoreboardTests(unittest.TestCase):
         self.assertIsNone(overlay["plays"])
         self.assertIsNone(overlay["box_score"])
 
+    def test_bowl_slate_is_cached_by_eastern_kickoff_day(self):
+        events = [game("early", "pre", "2026-12-15T22:30Z"),
+                  game("late", "pre", "2026-12-16T02:00Z"),
+                  game("next", "pre", "2026-12-16T05:00Z")]
+        with (patch.object(espn, "snapshots", SnapshotCache()),
+              patch.object(espn, "request_scoreboard", return_value={"events": events})):
+            for fbs in (True, False):
+                for day, expected in [("20261214", []), ("20261215", ["early", "late"]),
+                                      ("20261216", ["next"]), ("20261217", [])]:
+                    snapshot = espn.get_scoreboard_snapshot(day, "cfb", fbs_only=fbs)
+                    self.assertEqual([e["id"] for e in snapshot.data["events"]], expected)
+            self.assertEqual(len(slate.get_day_slate(["cfb"], date(2026, 12, 15))["games"]), 2)
+
     def test_college_football_fbs_and_all_divisions_use_separate_snapshots(self):
         fbs_game = game("fbs-game", "pre")
         lower_game = game("lower-game", "pre")
