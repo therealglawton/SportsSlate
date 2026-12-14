@@ -71,6 +71,8 @@ class FavoriteChange(BaseModel):
 class PreferenceChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    league_selection_mode: Literal["manual", "automatic"] | None = None
+    automatic_leagues: list[Sport] | None = Field(default=None, min_length=1, max_length=len(SPORTS))
     visible_sports: list[Sport] | None = Field(default=None, min_length=1, max_length=len(SPORTS))
     live_major_only: StrictBool | None = None
     game_card_view: Literal["compact", "expanded"] | None = None
@@ -79,7 +81,7 @@ class PreferenceChange(BaseModel):
     cfb_conference: Literal["", "p4", "nonp4", "p4:acc", "p4:big12", "p4:bigten", "p4:sec"] | None = None
     cfb_division: Literal["fbs", "all"] | None = None
 
-    @field_validator("visible_sports")
+    @field_validator("visible_sports", "automatic_leagues")
     @classmethod
     def unique_sports(cls, value: list[Sport] | None) -> list[Sport] | None:
         if value is not None and len(value) != len(set(value)):

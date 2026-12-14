@@ -304,7 +304,9 @@ class AccountTests(unittest.TestCase):
             basketball = {"cbb_min_thrill": 60, "cbb_conference": "conf:7", "game_card_view": "expanded"}
             self.assertEqual(second_browser.patch("/preferences", headers=origin, json=football).status_code, 200)
             self.assertEqual(self.client.patch("/preferences", headers=origin, json=basketball).status_code, 200)
-            expected = {**legacy, **football, **basketball}
+            automatic = {"league_selection_mode": "automatic", "automatic_leagues": ["cbb", "nhl"]}
+            self.assertEqual(self.client.patch("/preferences", headers=origin, json=automatic).status_code, 200)
+            expected = {**legacy, **football, **basketball, **automatic}
             stale_import = second_browser.patch("/preferences?initialize=true", headers=origin, json={
                 "visible_sports": ["nhl"],
                 "live_major_only": False,
@@ -316,7 +318,8 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(other_account.patch("/preferences", headers=stale_tab, json=football).status_code, 409)
             self.assertEqual(other_account.get("/preferences").json(), {"preferences": {}})
             for invalid in ({"date": "2026-12-04"}, {"visible_sports": []}, {"cfb_division": "d3"},
-                            {"cbb_min_thrill": 41}, {"live_major_only": "true"}, {"game_card_view": "large"}):
+                            {"cbb_min_thrill": 41}, {"live_major_only": "true"}, {"game_card_view": "large"},
+                            {"automatic_leagues": ["cbb", "cbb"]}, {"league_selection_mode": "other"}):
                 self.assertEqual(self.client.patch("/preferences", headers=origin, json=invalid).status_code, 422)
 
     def test_team_search_distinguishes_school_programs_and_handles_a_feed_outage(self):

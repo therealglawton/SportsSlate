@@ -494,6 +494,9 @@ body {
 .sport-picker {
   box-sizing: border-box;
   width: min(340px, calc(100% - 32px));
+  max-height: calc(100% - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
   padding: 20px;
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -551,6 +554,13 @@ body {
   margin: 0;
   accent-color: var(--text);
 }
+
+.sport-mode-hint { margin: 7px 0 10px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+#sportAutoSignIn { margin-bottom: 10px; }
+#sportAutoFilters summary { padding: 10px; cursor: pointer; background: var(--row); border-radius: 8px; font-weight: 650; font-size: 14px; }
+#sportIncludeCount { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+#sportIncludeOptions { margin-top: 6px; }
+#sportManualOptions[hidden], #sportAutoOptions[hidden], #sportAutoEmpty[hidden], #sportAutoSignIn[hidden] { display: none; }
 
 .sport-picker-error {
   margin: 10px 0 0;

@@ -137,7 +137,20 @@
         </fieldset>
         <fieldset class="sport-picker-section">
           <legend>Sports to show</legend>
-          <div class="sport-picker-options">
+          <div class="sport-picker-options game-card-options" role="group" aria-label="Sports selection mode">
+            <label><input type="radio" name="sport-mode" value="manual" checked> Manual</label>
+            <label><input type="radio" name="sport-mode" value="automatic" disabled> Automatic</label>
+          </div>
+          <p class="sport-mode-hint" id="sportModeHint"></p>
+          <button class="secondary" type="button" id="sportAutoSignIn" hidden>Sign in to use Automatic</button>
+          <div id="sportAutoOptions" hidden>
+            <details id="sportAutoFilters">
+              <summary>Leagues to include <span id="sportIncludeCount"></span></summary>
+              <div id="sportIncludeOptions" class="sport-picker-options"></div>
+            </details>
+            <p class="sport-mode-hint" id="sportAutoToday" aria-live="polite"></p>
+          </div>
+          <div class="sport-picker-options" id="sportManualOptions">
             <label><input type="checkbox" name="sport" value="mlb"> MLB</label>
             <label><input type="checkbox" name="sport" value="nfl"> NFL</label>
             <label><input type="checkbox" name="sport" value="cfb"> College football</label>
@@ -149,13 +162,17 @@
             <label><input type="checkbox" name="sport" value="wvb"> Women’s College Volleyball</label>
           </div>
         </fieldset>
-        <p id="sportPickerError" class="sport-picker-error" role="status" hidden>Choose at least one sport.</p>
+        <p id="sportPickerError" class="sport-picker-error" role="status" hidden>Choose at least one league.</p>
         <div class="sport-picker-actions">
           <button id="cancelSportPicker" class="secondary" type="button">Cancel</button>
           <button id="saveSportPicker" type="submit">Save</button>
         </div>
       </form>
     </dialog>
+
+    <p id="sportAutoEmpty" class="muted" hidden>No games today in your selected leagues.
+      <button class="secondary" type="button" id="editAutomaticLeagues">Leagues to include</button>
+    </p>
 
     <!-- Integrated status + controls (low key, single row) -->
     <div class="row" style="align-items:center;">

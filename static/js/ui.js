@@ -37,6 +37,9 @@ const POLL_DELAYS = { live: 3000, golf: 15000, idle: 60000 };
 const state = {
   sport: "live",
   visibleSports: ALL_SPORTS,
+  manualLeagues: ALL_SPORTS,
+  automaticLeagues: ALL_SPORTS,
+  leagueSelectionMode: "manual",
   liveMajorOnly: false,
   gameCardView: "compact",
   games: [],            // Basketball, football, and hockey games
@@ -194,7 +197,12 @@ function setGameCardView(view) {
 
 function applyScoreboardPreferences(preferences, initial = false) {
   setGameCardView(preferences.game_card_view);
-  const visibleSports = preferences.visible_sports ?? ALL_SPORTS;
+  state.manualLeagues = preferences.visible_sports ?? ALL_SPORTS;
+  state.automaticLeagues = preferences.automatic_leagues ?? ALL_SPORTS;
+  state.leagueSelectionMode = preferenceSync && preferences.league_selection_mode === "automatic" ? "automatic" : "manual";
+  const visibleSports = selectedScoreboardLeagues();
+  updateAutomaticEmpty(visibleSports);
+  if (state.leagueSelectionMode === "automatic") refreshLeagueSchedule();
   const sportsChanged = state.visibleSports.join(",") !== visibleSports.join(",");
   const majorOnly = preferences.live_major_only ?? false;
   const majorChanged = state.liveMajorOnly !== majorOnly;
@@ -216,7 +224,7 @@ function applyScoreboardPreferences(preferences, initial = false) {
 
   if (initial) return;
   if (sportsChanged && SPORT_TABS[state.sport] && !visibleSports.includes(state.sport)) {
-    setSport(visibleSports[0]);
+    setSport(visibleSports[0] ?? "live");
     return;
   }
   if (sportsChanged) renderSportTabs();
@@ -342,6 +350,7 @@ function saveScoreboardPreferences(changes) {
 }
 
 function renderSportTabs() {
+  updateAutomaticEmpty(state.visibleSports);
   for (const [sport, id] of Object.entries({ live: "tabLive", favorites: "tabFavorites", ...SPORT_TABS })) {
     const tab = $(id);
     if (!tab) continue;
@@ -358,7 +367,7 @@ function renderSportTabs() {
 
 function setSport(sport, date = "", { allowHidden = false } = {}) {
   if (sport === "favorites" && !favoriteState.account) sport = "live";
-  if (sport !== "live" && sport !== "favorites" && !allowHidden && !state.visibleSports.includes(sport)) sport = state.visibleSports[0];
+  if (sport !== "live" && sport !== "favorites" && !allowHidden && !state.visibleSports.includes(sport)) sport = state.visibleSports[0] ?? "live";
   state.sport = sport;
   if (sport === "nfl" && date) state.nflWeekDate = date;
   const nflWeekNavigation = $("nflWeekNavigation");
@@ -449,59 +458,190 @@ function wireTabs() {
   }
 }
 
+let leagueSchedule = null;
+let leagueScheduleRequest = null;
+
+function selectedScoreboardLeagues() {
+  if (state.leagueSelectionMode !== "automatic") return state.manualLeagues;
+  if (leagueSchedule?.date !== todayIsoLocal()) return [];
+  return state.automaticLeagues.filter((league) => leagueSchedule.playing.has(league));
+}
+
+function updateAutomaticEmpty(leagues) {
+  const notice = $("sportAutoEmpty");
+  if (!notice) return;
+  const known = leagueSchedule?.date === todayIsoLocal()
+    && !state.automaticLeagues.some((league) => leagueSchedule.unavailable.has(league));
+  notice.hidden = state.sport !== "live" || state.leagueSelectionMode !== "automatic" || !known || leagues.length > 0;
+}
+
+function displayScoreboardLeagues(leagues) {
+  const changed = state.visibleSports.join(",") !== leagues.join(",");
+  state.visibleSports = leagues;
+  updateAutomaticEmpty(leagues);
+  if (!changed) return;
+  if (SPORT_TABS[state.sport] && !leagues.includes(state.sport)) {
+    setSport(leagues[0] ?? "live");
+  } else {
+    renderSportTabs();
+    if (state.sport === "live") loadGames();
+  }
+}
+
+const easternDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+function easternScheduleDate(timestamp) {
+  const parts = Object.fromEntries(easternDate.formatToParts(timestamp).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function refreshLeagueSchedule() {
+  const date = todayIsoLocal();
+  if (leagueScheduleRequest?.date === date) return leagueScheduleRequest.promise;
+  if (leagueSchedule?.date === date && Date.now() - leagueSchedule.checkedAt < 55000) return Promise.resolve();
+
+  const start = new Date(date + "T00:00:00");
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  const easternDays = new Set([easternScheduleDate(+start), easternScheduleDate(+end - 1)]);
+  const promise = Promise.allSettled([...easternDays].map(async (day) => {
+    const query = new URLSearchParams({ date: day });
+    for (const league of ALL_SPORTS) query.append("sport", league);
+    const response = await fetch("/api/scoreboard?" + query, {
+      signal: globalThis.AbortSignal?.timeout?.(20000),
+    });
+    if (!response.ok) throw new Error("Could not check league schedules");
+    return response.json();
+  })).then((results) => {
+    if (leagueScheduleRequest?.promise !== promise || date !== todayIsoLocal()) return;
+    const previous = leagueSchedule?.date === date ? leagueSchedule.playing : new Set();
+    const playing = new Set();
+    const unavailable = new Set();
+    for (const result of results) {
+      if (result.status === "rejected") {
+        for (const league of ALL_SPORTS) unavailable.add(league);
+        continue;
+      }
+      for (const league of result.value.unavailable_sports ?? []) unavailable.add(league);
+      for (const game of result.value.games ?? []) {
+        const kickoff = Date.parse(game.start);
+        // Golf's dated feed may return a multi-day tournament that started earlier.
+        if (game.sport === "pga" || (kickoff >= +start && kickoff < +end)) playing.add(game.sport);
+      }
+    }
+    for (const league of unavailable) if (previous.has(league)) playing.add(league);
+    leagueSchedule = { date, playing, unavailable, checkedAt: Date.now() };
+    if (state.leagueSelectionMode === "automatic") {
+      const leagues = selectedScoreboardLeagues();
+      const reloadEmpty = state.sport === "live" && !leagues.length && !state.visibleSports.length;
+      displayScoreboardLeagues(leagues);
+      if (reloadEmpty) loadGames();
+    }
+  }).finally(() => {
+    if (leagueScheduleRequest?.promise === promise) leagueScheduleRequest = null;
+  });
+  leagueScheduleRequest = { date, promise };
+  return promise;
+}
+
 function wireSportPicker() {
   const dialog = $("sportPicker");
   const form = $("sportPickerForm");
-  const choices = Array.from(form.querySelectorAll('input[name="sport"]'));
-  const save = $("saveSportPicker");
-  const error = $("sportPickerError");
+  const choices = [...form.querySelectorAll('input[name="sport"]')];
+  const mode = form.elements.namedItem("sport-mode");
+  const filters = $("sportAutoFilters");
+  const include = $("sportIncludeOptions");
+  const automaticChoice = form.querySelector('[value="automatic"]');
 
-  function updateValidation() {
-    const hasSport = choices.some((choice) => choice.checked);
-    save.disabled = !hasSport;
-    error.hidden = hasSport;
+  for (const choice of choices) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "automatic-league";
+    input.value = choice.value;
+    label.append(input, " " + choice.closest("label").textContent.trim());
+    include.append(label);
+  }
+  const includeChoices = [...include.querySelectorAll("input")];
+  const checked = (inputs) => inputs.filter((input) => input.checked).map((input) => input.value);
+
+  function render() {
+    const automatic = mode.value === "automatic" && Boolean(preferenceSync);
+    $("sportManualOptions").hidden = automatic;
+    $("sportAutoOptions").hidden = !automatic;
+    $("sportModeHint").textContent = automatic ? "Show only leagues with games today." : "Choose which leagues to always show.";
+    const leagues = checked(includeChoices);
+    $("sportIncludeCount").textContent = leagues.length === ALL_SPORTS.length ? "All leagues" : leagues.length + " selected";
+    const schedule = leagueSchedule?.date === todayIsoLocal() ? leagueSchedule : null;
+    const today = leagues.filter((league) => schedule?.playing.has(league)).map((league) => SPORT_LABELS[league]);
+    $("sportAutoToday").textContent = today.length ? "Today’s tabs · " + today.join(", ")
+      : !schedule ? "Checking today’s league schedules…"
+      : leagues.some((league) => schedule.unavailable.has(league)) ? "Some league schedules are temporarily unavailable."
+      : "No games today in your selected leagues.";
+    const valid = (automatic ? leagues : checked(choices)).length > 0;
+    $("saveSportPicker").disabled = !valid;
+    $("sportPickerError").hidden = valid;
+  }
+
+  function updateDraft() {
+    render();
+    if (mode.value === "automatic" && preferenceSync) refreshLeagueSchedule().then(() => {
+      if (dialog.open) render();
+    });
   }
 
   $("chooseSports").addEventListener("click", () => {
-    for (const choice of choices) {
-      choice.checked = state.visibleSports.includes(choice.value);
-    }
+    const signedIn = Boolean(preferenceSync);
+    mode.value = signedIn ? state.leagueSelectionMode : "manual";
+    automaticChoice.disabled = !signedIn;
+    $("sportAutoSignIn").hidden = signedIn || $("accountBar")?.hidden;
+    filters.open = false;
+    for (const choice of choices) choice.checked = state.manualLeagues.includes(choice.value);
+    for (const choice of includeChoices) choice.checked = state.automaticLeagues.includes(choice.value);
     form.elements.namedItem("game-card-view").value = state.gameCardView;
-    updateValidation();
     dialog.showModal();
+    updateDraft();
+  });
+  $("sportAutoSignIn").addEventListener("click", () => {
+    dialog.close();
+    $("accountAction").click();
+  });
+  $("editAutomaticLeagues").addEventListener("click", () => {
+    $("chooseSports").click();
+    filters.open = true;
+    filters.querySelector("summary").focus();
   });
   $("cancelSportPicker").addEventListener("click", () => dialog.close());
-  form.addEventListener("change", updateValidation);
+  form.addEventListener("change", updateDraft);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const values = new FormData(form);
-    const selected = values.getAll("sport");
-    const visibleSports = ALL_SPORTS.filter((sport) => selected.includes(sport));
-    if (!visibleSports.length) return;
+    const leagueMode = preferenceSync && mode.value === "automatic" ? "automatic" : "manual";
+    const manual = checked(choices);
+    const automatic = checked(includeChoices);
+    if (!(leagueMode === "automatic" ? automatic : manual).length) return;
 
     const changes = {};
-    const cardView = values.get("game-card-view");
-    if (cardView !== state.gameCardView) {
-      setGameCardView(cardView);
-      changes.game_card_view = state.gameCardView;
+    const view = form.elements.namedItem("game-card-view").value;
+    if (view !== state.gameCardView) {
+      setGameCardView(view);
+      changes.game_card_view = view;
     }
-    const sportsChanged = state.visibleSports.join(",") !== visibleSports.join(",");
-    if (sportsChanged) {
-      state.visibleSports = visibleSports;
-      changes.visible_sports = visibleSports;
+    if (manual.length && manual.join(",") !== state.manualLeagues.join(",")) {
+      state.manualLeagues = manual;
+      changes.visible_sports = manual;
     }
-    if (Object.keys(changes).length) saveScoreboardPreferences(changes);
-
+    if (preferenceSync && automatic.length && automatic.join(",") !== state.automaticLeagues.join(",")) {
+      state.automaticLeagues = automatic;
+      changes.automatic_leagues = automatic;
+    }
+    if (preferenceSync && leagueMode !== state.leagueSelectionMode) changes.league_selection_mode = leagueMode;
+    state.leagueSelectionMode = leagueMode;
     dialog.close();
-    if (!sportsChanged) return;
-    if (state.sport === "live") {
-      renderSportTabs();
-      loadGames();
-    } else if (state.sport === "favorites" || visibleSports.includes(state.sport)) {
-      renderSportTabs();
-    } else {
-      setSport(visibleSports[0]);
-    }
+    displayScoreboardLeagues(selectedScoreboardLeagues());
+    if (leagueMode === "automatic") refreshLeagueSchedule();
+    if (Object.keys(changes).length) saveScoreboardPreferences(changes);
   });
 }
 
@@ -2488,7 +2628,7 @@ function renderLiveSlate(data, order = null) {
 
   const heading = $("liveSlateHeading");
   if (heading) {
-    heading.hidden = isFavorites;
+    heading.hidden = isFavorites || (state.leagueSelectionMode === "automatic" && !state.visibleSports.length);
     heading.textContent = live.length ? "In progress" : "Coming up";
   }
   if (cards.length === 0) {
@@ -2500,6 +2640,10 @@ function renderLiveSlate(data, order = null) {
         : !favoriteState.items.size ? "Search for teams and leagues in Manage favorites."
         : data.unavailable_sports?.length ? "No favorites found in the scoreboards currently available."
         : "No recent results or games scheduled for your favorites in the next " + data.lookahead_days + " days.";
+    } else if (state.leagueSelectionMode === "automatic" && !state.visibleSports.length) {
+      const current = leagueSchedule?.date === todayIsoLocal() ? leagueSchedule : null;
+      empty.hidden = Boolean(current && !state.automaticLeagues.some((league) => current.unavailable.has(league)));
+      empty.textContent = current ? "Some league schedules are temporarily unavailable." : "Checking today’s league schedules…";
     } else {
       empty.textContent = data.unavailable_sports?.length ? "No games found in the scoreboards currently available."
         : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
@@ -2788,7 +2932,9 @@ async function loadGames(yyyymmdd = null, silent = false) {
   const request = ++state.latestRequest;
   state.loading = true;
   try {
-    const data = isFavorites && !requestedFavorites.length ? {} : await fetchScoreData(url, timeout, requestOptions);
+    const noLeagues = sport === "live" && state.leagueSelectionMode === "automatic" && !state.visibleSports.length;
+    const data = noLeagues || (isFavorites && !requestedFavorites.length)
+      ? {} : await fetchScoreData(url, timeout, requestOptions);
     if (request !== state.latestRequest) return;
     const scrollPosition = silent && sport !== "pga" && state.hasData ? captureScoreboardScroll() : null;
     clearError();
@@ -2925,10 +3071,16 @@ function boot() {
   applyScoreboardPreferences(initial, true);
   wireTabs();
   wireSportPicker();
+  setInterval(() => {
+    if (!document.hidden && state.leagueSelectionMode === "automatic") refreshLeagueSchedule();
+  }, 60000);
   wireGameDetails();
   document.addEventListener("visibilitychange", refreshVisibleView);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) syncScoreboardPreferences(true);
+    if (!document.hidden) {
+      syncScoreboardPreferences(true);
+      if (state.leagueSelectionMode === "automatic") refreshLeagueSchedule();
+    }
   });
   window.addEventListener("online", () => syncScoreboardPreferences(true));
   $("retryPreferences")?.addEventListener("click", () => {

@@ -321,6 +321,38 @@ test("reopening college football restores FBS while other views remain unfiltere
   assert.deepEqual(JSON.parse(result), ["true", null, null, "true"]);
 });
 
+test("Automatic uses league-level choices and leaves the Manual settings available on sign-out", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      todayIsoLocal = () => "2026-12-14";
+      loadGames = () => {};
+      const preferences = {
+        visible_sports: ["nfl"], league_selection_mode: "automatic", automatic_leagues: ["cbb", "nhl"],
+      };
+      globalThis.fetch = async () => ({
+        ok: true, json: async () => ({ games: [
+          { sport: "cbb", state: "post", start: "2026-12-14T12:30:00" },
+          { sport: "nba", state: "in", start: "2026-12-14T12:30:00" },
+          { sport: "nhl", state: "pre", start: "2026-12-15T00:00:00" },
+        ] }),
+      });
+      applyScoreboardPreferences(preferences);
+      const withoutAccount = state.visibleSports;
+      preferenceSync = { id: "fan" };
+      applyScoreboardPreferences(preferences);
+      await refreshLeagueSchedule();
+      const withAccount = state.visibleSports;
+      const manual = state.manualLeagues;
+      setScoreboardPreferencesAccount(null);
+      return JSON.stringify({ withoutAccount, withAccount, manual, mode: state.leagueSelectionMode });
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {
+    withoutAccount: ["nfl"], withAccount: ["cbb"], manual: ["nfl"], mode: "manual",
+  });
+});
+
 test("Live Now requests only the saved sports after the account check and preferences load", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`
