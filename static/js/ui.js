@@ -216,6 +216,7 @@ function applyScoreboardPreferences(preferences, initial = false) {
   );
 
   state.visibleSports = visibleSports;
+  if (!initial && warming && !visibleSports.includes(warming.sport)) pausePrefetch();
   state.liveMajorOnly = majorOnly;
   state.filters = { cbb, cfb };
   if ($("liveMajorOnly")) $("liveMajorOnly").checked = majorOnly;
@@ -237,6 +238,8 @@ function applyScoreboardPreferences(preferences, initial = false) {
 }
 
 function setScoreboardPreferencesAccount(user) {
+  prefetchReady = true;
+  schedulePrefetch();
   const changedAccount = restoredAccount && restoredAccount !== user?.id;
   restoredAccount = null;
   if (!user || changedAccount || (preferenceSync && preferenceSync.id !== user.id)) {
@@ -306,6 +309,7 @@ async function syncScoreboardPreferences(refresh = false) {
       rememberPreferences(sync.id, saved);
       applyScoreboardPreferences({ ...saved, ...sync.pending });
       finishLivePreferencesCheck();
+      schedulePrefetch();
     }
     while (sync === preferenceSync && Object.keys(sync.pending).length) {
       changes = sync.pending;
@@ -454,7 +458,10 @@ function wireTabs() {
     loadGames();
   });
   for (const [sport, id] of Object.entries(SPORT_TABS)) {
-    $(id)?.addEventListener("click", () => setSport(sport));
+    $(id)?.addEventListener("click", () => {
+      if (sport !== state.sport) recordSportVisit(sport);
+      setSport(sport);
+    });
   }
 }
 
@@ -478,6 +485,8 @@ function updateAutomaticEmpty(leagues) {
 function displayScoreboardLeagues(leagues) {
   const changed = state.visibleSports.join(",") !== leagues.join(",");
   state.visibleSports = leagues;
+  if (warming && !leagues.includes(warming.sport)) pausePrefetch();
+  schedulePrefetch();
   updateAutomaticEmpty(leagues);
   if (!changed) return;
   if (SPORT_TABS[state.sport] && !leagues.includes(state.sport)) {
@@ -2490,8 +2499,7 @@ function wireNflWeekNavigation() {
 // =====================================================
 // Fetch helpers
 // =====================================================
-async function fetchScoreData(url, timeoutMs = 15000, options = {}) {
-  const controller = new AbortController();
+async function fetchScoreData(url, timeoutMs = 15000, options = {}, controller = new AbortController()) {
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal, cache: "no-store" });
@@ -2848,6 +2856,97 @@ function slateStatus(data) {
 }
 
 const lastScoreboardSlates = new Map();
+function cacheScoreboard(key, data) {
+  lastScoreboardSlates.delete(key);
+  lastScoreboardSlates.set(key, data);
+  if (lastScoreboardSlates.size > 24) lastScoreboardSlates.delete(lastScoreboardSlates.keys().next().value);
+}
+
+// Use identical URLs for background and foreground requests, including date and division.
+function scheduleUrl(sport, date) {
+  if (sport === "nfl") return date ? "/api/nfl/scoreboard?date=" + encodeURIComponent(date) : "/api/nfl/scoreboard";
+  if (sport === "pga") return "/pga/leaderboard?limit=0" + (date ? "&date=" + yyyymmddFromDateInput(date) : "");
+  const espnDate = yyyymmddFromDateInput(date);
+  const query = new URLSearchParams(sport === "mlb"
+    ? { date: espnDate }
+    : { date_espn: espnDate, date_kp: date, sport });
+  if (sport === "cfb" && state.filters.cfb.division === "fbs") query.set("fbs_only", "true");
+  return (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
+}
+
+const visitKey = scoreboardStorageKey("sportVisits");
+const visits = Object.create(null);
+try {
+  const saved = JSON.parse(localStorage.getItem(visitKey));
+  for (const sport of ALL_SPORTS) {
+    if (Number.isSafeInteger(saved?.[sport]) && saved[sport] > 0) visits[sport] = saved[sport];
+  }
+} catch { /* Private browsing can disable storage. */ }
+
+function recordSportVisit(sport) {
+  visits[sport] = (visits[sport] || 0) + 1;
+  try { localStorage.setItem(visitKey, JSON.stringify(visits)); } catch { /* Session only. */ }
+}
+
+// One pass per page. Only explicit tab selections contribute to the device ranking.
+const warmedSports = new Set();
+let prefetchReady = false;
+let prefetchTimer = null;
+let warming = null;
+
+function nextSport() {
+  return state.visibleSports.filter(sport => ALL_SPORTS.includes(sport)
+    && sport !== state.sport && !warmedSports.has(sport))
+    .sort((a, b) => (visits[b] || 0) - (visits[a] || 0))[0];
+}
+
+function canPrefetch() {
+  return prefetchReady && state.hasData && !state.loading && !waitingForLivePreferences
+    && (!preferenceSync || preferenceSync.loaded) && !document.hidden
+    && globalThis.navigator?.onLine !== false && !globalThis.navigator?.connection?.saveData;
+}
+
+function schedulePrefetch() {
+  if (warming || prefetchTimer !== null || !canPrefetch() || !nextSport()) return;
+  prefetchTimer = setTimeout(prefetchSport, warmedSports.size < 2 ? 1000 : 5000);
+}
+
+async function prefetchSport() {
+  prefetchTimer = null;
+  if (!canPrefetch() || warming) return;
+  const sport = nextSport();
+  if (!sport) return;
+  warmedSports.add(sport);
+  const today = todayIsoLocal();
+  const date = sport === "nfl" ? state.nflWeekDate : sport === "pga" ? ""
+    : $("datePicker")?.value || getPersistedDate() || today;
+  const url = scheduleUrl(sport, date);
+  const key = url + "|" + today + "|";
+  if (lastScoreboardSlates.has(key)) return schedulePrefetch();
+  const controller = new AbortController();
+  const task = { sport, key, controller, claimed: false };
+  warming = task;
+  try {
+    task.promise = fetchScoreData(url, 15000, { priority: "low" }, controller);
+    const data = await task.promise;
+    if (!task.claimed && !controller.signal.aborted && state.visibleSports.includes(sport)
+        && !data.snapshot?.stale && !data.unavailable_sports?.length) {
+      cacheScoreboard(key, data);
+    }
+  } catch {
+    // A speculative failure must never replace the active scoreboard with an error.
+  } finally {
+    warming = null;
+    schedulePrefetch();
+  }
+}
+
+function pausePrefetch() {
+  if (prefetchTimer !== null) clearTimeout(prefetchTimer);
+  prefetchTimer = null;
+  if (warming && !warming.claimed) warming.controller.abort();
+}
+
 let favoritesSlate = null;
 let favoritesSlateRequest = null;
 
@@ -2923,28 +3022,21 @@ async function loadGames(yyyymmdd = null, silent = false) {
     timeout = 20000;
   } else if (sport === "pga") {
     date = state.pgaDate || today;
-    const query = new URLSearchParams({ limit: "0" });
-    if (state.pgaDate) query.set("date", yyyymmddFromDateInput(date));
-    url = "/pga/leaderboard?" + query.toString();
+    url = scheduleUrl(sport, state.pgaDate);
     if (date !== today) idleMode = "off";
   } else if (isFavorites) {
     url = "/api/favorites/scoreboard";
   } else if (sport === "nfl") {
     const anchor = yyyymmdd ? isoFromYYYYMMDD(yyyymmdd) : state.nflWeekDate;
-    url = anchor ? "/api/nfl/scoreboard?date=" + encodeURIComponent(anchor) : "/api/nfl/scoreboard";
+    url = scheduleUrl(sport, anchor);
     timeout = 20000;
   } else {
     date = yyyymmdd ? isoFromYYYYMMDD(yyyymmdd) : (picker?.value || getPersistedDate() || today);
-    const espnDate = yyyymmddFromDateInput(date);
     if (!silent) {
       if (picker) picker.value = date;
       persistDate(date);
     }
-    const query = new URLSearchParams(sport === "mlb"
-      ? { date: espnDate }
-      : { date_espn: espnDate, date_kp: date, sport });
-    if (sport === "cfb" && state.filters.cfb.division === "fbs") query.set("fbs_only", "true");
-    url = (sport === "mlb" ? "/mlb/games?" : "/games?") + query.toString();
+    url = scheduleUrl(sport, date);
     if (date !== today) idleMode = "off";
   }
 
@@ -2975,13 +3067,16 @@ async function loadGames(yyyymmdd = null, silent = false) {
     clearError();
     setScoreStatus(sport === "pga" ? "Loading leaderboard…" : "Loading scores…", true);
   }
+  const pending = warming?.key === viewKey && !warming.controller.signal.aborted ? warming : null;
+  if (pending) pending.claimed = true;
+  else if (!silent) pausePrefetch();
   const request = ++state.latestRequest;
   state.loading = true;
   try {
     const noLeagues = sport === "live" && state.leagueSelectionMode === "automatic" && !state.visibleSports.length;
     const data = noLeagues || (isFavorites && !hasFavorites) ? {}
       : isFavorites ? await fetchFavoritesSlate(favoritesAccount, favoritesKey, favoritesBody)
-      : await fetchScoreData(url, timeout);
+      : pending ? await pending.promise : await fetchScoreData(url, timeout);
     if (request !== state.latestRequest) return;
     if (data.unavailable_sports?.length) throw new Error("Some scores are temporarily unavailable.");
     const background = silent || restored;
@@ -2996,9 +3091,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
 
     renderSlate(data, scrollPosition, background);
     if (!isFavorites && !noLeagues) {
-      lastScoreboardSlates.delete(viewKey);
-      lastScoreboardSlates.set(viewKey, data);
-      if (lastScoreboardSlates.size > 24) lastScoreboardSlates.delete(lastScoreboardSlates.keys().next().value);
+      cacheScoreboard(viewKey, data);
     }
   } catch (error) {
     if (request !== state.latestRequest) return;
@@ -3012,7 +3105,10 @@ async function loadGames(yyyymmdd = null, silent = false) {
       setPollingMode(idleMode);
     }
   } finally {
-    if (request === state.latestRequest) state.loading = false;
+    if (request === state.latestRequest) {
+      state.loading = false;
+      schedulePrefetch();
+    }
   }
 
   function renderSlate(data, scrollPosition, background) {
@@ -3124,6 +3220,10 @@ function boot() {
   checkAndHandleVersionUpdate();
   
   const accountBar = $("accountBar");
+  prefetchReady = !accountBar || accountBar.hidden;
+  document.addEventListener("visibilitychange", () => document.hidden ? pausePrefetch() : schedulePrefetch());
+  window.addEventListener("online", schedulePrefetch);
+  window.addEventListener("offline", pausePrefetch);
   const initial = initialPreferences(Boolean(accountBar && !accountBar.hidden));
   // A slow account service must not block public scores indefinitely.
   if (waitingForLivePreferences) setTimeout(finishLivePreferencesCheck, 2500);

@@ -143,7 +143,7 @@ test("account requests stay optional and an outage can be retried", async () => 
 function loadUi() {
   const picker = { value: "2025-11-15" };
   const context = vm.createContext({
-    URLSearchParams,
+    URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout: () => {},
     document: {
       getElementById: (id) => (id === "datePicker" ? picker : null),
       documentElement: { classList: { toggle() {} } },
@@ -1014,4 +1014,79 @@ test("Live Now and league dates reuse complete responses while a refresh is pend
   `, context);
   const rendered = ["live", "current", "previous", "current", "live"];
   assert.deepEqual(JSON.parse(result), { beforeRefresh: { rendered, spinners: 3 }, rendered });
+});
+
+test("prefetch ranks only visible tabs, spaces requests and stops after one pass", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      const timers = [], urls = [];
+      setTimeout = (fn, delay) => { timers.push({fn, delay}); return timers.length; };
+      state.visibleSports = ["mlb", "nba", "nhl", "cfb"];
+      state.sport = "mlb";
+      recordSportVisit("nfl"); recordSportVisit("nfl"); recordSportVisit("nfl");
+      recordSportVisit("nhl"); recordSportVisit("nhl"); recordSportVisit("nba");
+      fetchScoreData = async url => { urls.push(url); return {games: []}; };
+      schedulePrefetch();
+      prefetchReady = true;
+      schedulePrefetch();
+      state.hasData = true;
+      state.loading = true;
+      schedulePrefetch();
+      state.loading = false;
+      document.hidden = true;
+      schedulePrefetch();
+      document.hidden = false;
+      globalThis.navigator = {connection:{saveData:true}};
+      schedulePrefetch();
+      const blocked = timers.length;
+      navigator.connection.saveData = false;
+      schedulePrefetch();
+      await timers[0].fn();
+      await timers[1].fn();
+      await timers[2].fn();
+      schedulePrefetch();
+      return JSON.stringify({blocked, delays: timers.map(t => t.delay), urls, size:lastScoreboardSlates.size});
+    })()
+  `, context);
+  const data = JSON.parse(result);
+  assert.equal(data.blocked, 0);
+  assert.deepEqual(data.delays, [1000, 1000, 5000]);
+  assert.deepEqual(data.urls.map(url => new URLSearchParams(url.split("?")[1]).get("sport")), ["nhl","nba","cfb"]);
+  assert.match(data.urls[2], /fbs_only=true/);
+  assert.equal(data.size, 3);
+});
+
+test("opening a warming tab shares its request, and hidden prefetch is discarded", async () => {
+  const context = loadUi();
+  const result = await vm.runInContext(`
+    (async () => {
+      clearError = clearTableForFullLoad = setPollingMode = restoreScoreboardScroll = setScoreStatus = () => {};
+      todayIsoLocal = () => "2025-11-15";
+      prefetchReady = state.hasData = true;
+      state.visibleSports = ["nba", "nhl"];
+      let finish, calls = 0, signal;
+      const renders = [];
+      applySortAndRender = () => renders.push(state.games[0].event_id);
+      fetchScoreData = (url, timeout, options, controller) => {
+        calls++;
+        signal = controller?.signal;
+        return new Promise(resolve => {finish = resolve;});
+      };
+      const first = prefetchSport();
+      await prefetchSport();
+      state.sport = "nba";
+      state.hasData = false;
+      const opening = loadGames();
+      finish({games:[{event_id:"nba-game"}]});
+      await Promise.all([first, opening]);
+      const second = prefetchSport();
+      document.hidden = true;
+      pausePrefetch();
+      finish({games:[{event_id:"hidden"}]});
+      await second;
+      return JSON.stringify({calls, renders, aborted:signal.aborted, size:lastScoreboardSlates.size});
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {calls:2, renders:["nba-game"], aborted:true, size:1});
 });
