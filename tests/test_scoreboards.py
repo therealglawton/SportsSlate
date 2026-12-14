@@ -1091,6 +1091,15 @@ class LiveSlateTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in data["live"]], ["live"])
         self.assertEqual([item["id"] for item in data["upcoming"]], ["upcoming"])
 
+    def test_favorites_overlap_recent_and_future_feeds(self):
+        started = Barrier(3)
+        def scoreboard(sport, date_key):
+            started.wait(timeout=3)
+            return Snapshot({"events": []}, 123)
+
+        with patch.object(slate, "_scoreboard", side_effect=scoreboard):
+            slate.get_favorites_slate([("nba", "2")], now=datetime(2025, 11, 15, 16, tzinfo=timezone.utc))
+
     def test_favorites_keep_all_remaining_games_today_and_look_ahead(self):
         now = datetime(2025, 11, 15, 16, tzinfo=timezone.utc)
         today = [game(str(index), "pre") for index in range(8)]

@@ -1090,3 +1090,40 @@ test("opening a warming tab shares its request, and hidden prefetch is discarded
   `, context);
   assert.deepEqual(JSON.parse(result), {calls:2, renders:["nba-game"], aborted:true, size:1});
 });
+
+test("Favorites warms before the first tap and only restores matching, recent selections", async () => {
+  const context = loadUi();
+  const storage = new Map();
+  context.sessionStorage = {
+    getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
+  const result = await vm.runInContext(`
+    (async () => {
+      const account = favoriteState.account = {id:"a"};
+      favoriteState.items = new Map([["nba:1",{sport:"nba", team_id:"1"}]]);
+      const body = favoritesScoreboardBody(), key = favoritesSlateKey(body);
+      let finish, calls = 0;
+      fetchScoreData = () => { calls++; return new Promise(resolve => { finish = resolve; }); };
+      warmFavorites();
+      const beforeTap = calls;
+      state.sport = "favorites";
+      const opening = fetchFavoritesSlate(account, key, body);
+      finish({live:[], upcoming:[{id:"later"}], results:[]});
+      await opening;
+      favoritesSlate = null;
+      const wrongUser = cachedFavoritesSlate({id:"b"}, key);
+      const changed = cachedFavoritesSlate(account, key + "changed");
+      const restored = cachedFavoritesSlate(account, key).upcoming[0].id;
+      favoritesSlate = null;
+      const old = JSON.parse(sessionStorage.getItem(savedSlateKey));
+      old.at -= 301000;
+      sessionStorage.setItem(savedSlateKey, JSON.stringify(old));
+      const expired = cachedFavoritesSlate(account, key);
+      clearFavoritesSlate();
+      return JSON.stringify({beforeTap,calls,wrongUser,changed,restored,expired});
+    })()
+  `, context);
+  assert.deepEqual(JSON.parse(result), {beforeTap:1,calls:1,wrongUser:null,changed:null,restored:"later",expired:null});
+  assert.equal(storage.size, 0);
+});

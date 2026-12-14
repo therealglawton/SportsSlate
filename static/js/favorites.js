@@ -89,11 +89,14 @@ function setFavoriteStatus(message) {
 }
 
 function setFavoritesAccount(user) {
-  if (!user && !favoriteState.account) return;
+  if (!user && !favoriteState.account) {
+    clearFavoritesSlate();
+    return;
+  }
   const previous = favoriteState.account;
-  if (user && previous?.email === user.email) return;
+  if (user?.id && previous?.id === user.id) return;
   favoriteState.account = user;
-  favoritesSlate = favoritesSlateRequest = null;
+  if (previous || !user) clearFavoritesSlate();
   favoriteState.items = null;
   favoriteState.pending.clear();
   favoriteState.loadFailed = false;
@@ -128,7 +131,10 @@ async function loadAccountFavorites() {
   renderFavoriteManager();
   if (activeGameDetails) renderGameFavoriteButtons(activeGameDetails);
   if (state.sport === "favorites") loadGames();
-  else refreshLiveSlateFavorites();
+  else {
+    refreshLiveSlateFavorites();
+    if (!favoriteState.loadFailed) warmFavorites();
+  }
 }
 
 function updateFavoriteButton(button, item, label, accessibleLabel = item.label || label) {
@@ -242,6 +248,7 @@ async function saveAccountFavorite(item) {
 }
 
 function applyAccountFavorite(updated) {
+  clearFavoritesSlate();
   const key = favoriteKey(updated);
   if (updated.saved) {
     const { saved, ...item } = updated;

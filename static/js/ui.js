@@ -2947,6 +2947,8 @@ function pausePrefetch() {
   if (warming && !warming.claimed) warming.controller.abort();
 }
 
+const savedSlateKey = scoreboardStorageKey("favoritesSlate");
+const favoritesMaxAge = 5 * 60 * 1000;
 let favoritesSlate = null;
 let favoritesSlateRequest = null;
 
@@ -2961,7 +2963,34 @@ function favoritesSlateKey(body) {
 }
 
 function cachedFavoritesSlate(account, key) {
-  return favoritesSlate?.account === account && favoritesSlate.key === key ? favoritesSlate.data : null;
+  if (!account?.id) return null;
+  if (favoritesSlate?.account === account && favoritesSlate.key === key
+      && Date.now() - favoritesSlate.at < favoritesMaxAge) return favoritesSlate.data;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(savedSlateKey));
+    if (saved?.id === account.id && saved.key === key && Date.now() - saved.at < favoritesMaxAge
+        && Array.isArray(saved.data?.live) && Array.isArray(saved.data.upcoming) && Array.isArray(saved.data.results)) {
+      favoritesSlate = { account, key, at: saved.at, data: saved.data };
+      return saved.data;
+    }
+  } catch { /* Storage is optional. */ }
+  return null;
+}
+
+function clearFavoritesSlate() {
+  favoritesSlate = favoritesSlateRequest = null;
+  try { sessionStorage.removeItem(savedSlateKey); } catch { /* Storage is optional. */ }
+}
+
+function warmFavorites() {
+  const account = favoriteState.account;
+  if (!account?.id || !favoriteState.items?.size || state.sport === "favorites"
+      || document.hidden || globalThis.navigator?.onLine === false || globalThis.navigator?.connection?.saveData) return;
+  const body = favoritesScoreboardBody();
+  const key = favoritesSlateKey(body);
+  if (cachedFavoritesSlate(account, key)) return;
+  // Opening Favorites joins this request. Failures are retried on the next tap.
+  fetchFavoritesSlate(account, key, body).catch(() => {});
 }
 
 function fetchFavoritesSlate(account, key, body) {
@@ -2975,7 +3004,18 @@ function fetchFavoritesSlate(account, key, body) {
     if (data.unavailable_sports?.length) throw new Error("Some favorites scores are temporarily unavailable.");
     if (favoritesSlateRequest === request && favoriteState.account === account
         && favoritesSlateKey(favoritesScoreboardBody()) === key) {
-      favoritesSlate = { account, key, data };
+      const at = Date.now();
+      const previous = favoritesSlate;
+      favoritesSlate = { account, key, at, data };
+      // Keep one complete slate across page navigation, without writing every live poll.
+      if (account?.id && (previous?.key !== key || at - (previous.storedAt ?? 0) >= 30000)) {
+        try {
+          sessionStorage.setItem(savedSlateKey, JSON.stringify({ id: account.id, key, at, data }));
+          favoritesSlate.storedAt = at;
+        } catch { /* Keep using the in-memory copy if the device is full. */ }
+      } else {
+        favoritesSlate.storedAt = previous?.storedAt;
+      }
     }
     return data;
   }).finally(() => {
@@ -3062,6 +3102,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
   if (restored) {
     clearError();
     renderSlate(cached, null, false);
+    if (isFavorites) setScoreStatus("Updating favorites…");
   }
   if (!state.hasData) {
     clearError();

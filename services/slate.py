@@ -157,10 +157,17 @@ def _cards(sport: Sport, raw: dict, selected_date: date, *, include_rounds: bool
 
 
 def _load(sports: list[Sport], date_key: str, selected_date: date, *, include_rounds: bool = False) -> tuple[list[dict], set[Sport], set[Sport]]:
+    return _collect_scores(_submit_scores(sports, date_key), selected_date, include_rounds=include_rounds)
+
+
+def _submit_scores(sports, date_key):
+    return {sport: pool.submit(_scoreboard, sport, date_key) for sport in sports}
+
+
+def _collect_scores(futures, selected_date, *, include_rounds=False):
     cards = []
     stale = set()
     unavailable = set()
-    futures = {sport: pool.submit(_scoreboard, sport, date_key) for sport in sports}
     for sport, future in futures.items():
         try:
             snapshot = future.result()
@@ -394,24 +401,34 @@ def get_favorites_slate(
     def collect_saved(cards, ids):
         return [card for card in cards if str(card["id"]) in ids.get(card["sport"], ())]
 
+    pending = {}
     if window != "later":
+        # Queue both dates on the existing bounded feed pool before waiting for either.
         for day in (yesterday, today):
             ids = saved_by_date.pop(day, {})
-            cards, cached, missing = load_date(day, list(dict.fromkeys((*interests, *ids))))
-            stale.update(cached)
-            unavailable.update(missing)
-            matched = [card for card in cards if eligible(card)]
-            saved.extend(collect_saved(cards, ids))
-            if day == today:
-                today_cards = matched
-            for card in matched:
-                if first_result_date <= card["date"] <= last_result_date:
-                    recent[(card["sport"], card["id"])] = card
+            sports = list(dict.fromkeys((*interests, *ids)))
+            pending[day] = ids, _submit_scores(sports, day.strftime("%Y%m%d"))
 
+    # Fetch the lookahead while recent feeds are in flight, then merge once.
     upcoming = _upcoming_window(
-        list(interests), today, now, eligible, today_cards, stale, unavailable, limit=None,
+        list(interests), today, now, eligible, [], stale, unavailable, limit=None,
         lookahead_days=0 if window == "recent" else LOOKAHEAD_DAYS, include_today=window != "later",
     )
+    for day, (ids, futures) in pending.items():
+        cards, cached, missing = _collect_scores(futures, day)
+        stale.update(cached)
+        unavailable.update(missing)
+        matched = [card for card in cards if eligible(card)]
+        saved.extend(collect_saved(cards, ids))
+        if day == today:
+            today_cards = matched
+        for card in matched:
+            if first_result_date <= card["date"] <= last_result_date:
+                recent[(card["sport"], card["id"])] = card
+    if today_cards:
+        upcoming.extend(_upcoming_window(
+            list(interests), today, now, eligible, today_cards, stale, unavailable, limit=None, lookahead_days=0,
+        ))
     if saved_by_date:
         def load_saved(entry):
             day, ids = entry
