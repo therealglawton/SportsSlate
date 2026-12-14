@@ -936,3 +936,18 @@ test("profile cooldown enables retry without automatically requesting another pa
   retry.onclick();
   assert.equal(reloads, 1);
 });
+
+test("Automatic PGA requires a confirmed tee time in the local day", () => {
+  const context = loadUi();
+  const result = vm.runInContext(`
+    const start = new Date("2026-12-14T00:00:00-05:00");
+    const end = new Date("2026-12-15T00:00:00-05:00");
+    JSON.stringify([
+      { sport: "pga", start: "2026-12-10T05:00Z", round_starts: ["2026-12-13T09:32:00-08:00"] },
+      { sport: "pga", start: "2026-12-10T05:00Z", round_starts: ["2026-12-14T09:32:00-08:00"] },
+      { sport: "pga", start: "2026-12-14T05:00Z" },
+      { sport: "nba", start: "2026-12-14T20:00:00-05:00" },
+    ].map(game => hasLeaguePlayOnDay(game, start, end)));
+  `, context);
+  assert.deepEqual(JSON.parse(result), [false, true, false, true]);
+});

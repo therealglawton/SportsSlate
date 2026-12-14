@@ -497,6 +497,14 @@ function easternScheduleDate(timestamp) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+function hasLeaguePlayOnDay(game, start, end) {
+  const timestamps = game.sport === "pga" ? game.round_starts ?? [] : [game.start];
+  return timestamps.some((timestamp) => {
+    const kickoff = Date.parse(timestamp);
+    return kickoff >= +start && kickoff < +end;
+  });
+}
+
 function refreshLeagueSchedule() {
   const date = todayIsoLocal();
   if (leagueScheduleRequest?.date === date) return leagueScheduleRequest.promise;
@@ -526,9 +534,7 @@ function refreshLeagueSchedule() {
       }
       for (const league of result.value.unavailable_sports ?? []) unavailable.add(league);
       for (const game of result.value.games ?? []) {
-        const kickoff = Date.parse(game.start);
-        // Golf's dated feed may return a multi-day tournament that started earlier.
-        if (game.sport === "pga" || (kickoff >= +start && kickoff < +end)) playing.add(game.sport);
+        if (hasLeaguePlayOnDay(game, start, end)) playing.add(game.sport);
       }
     }
     for (const league of unavailable) if (previous.has(league)) playing.add(league);

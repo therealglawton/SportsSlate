@@ -13,7 +13,7 @@ from services.nhl import add_nhl_power_play
 from services.espn import espn_game_url, get_scoreboard_snapshot, get_volleyball_conference_teams, parse_games
 from services.game_details import get_game_summary
 from services.mlb_espn import get_mlb_game_summary, get_mlb_scoreboard_snapshot, mlb_game_url
-from services.pga_espn import get_pga_live_leaders, get_pga_scoreboard_snapshot
+from services.pga_espn import get_pga_live_leaders, get_pga_round_starts, get_pga_scoreboard_snapshot
 from services.snapshots import Snapshot
 from utils.dates import TZ
 
@@ -70,7 +70,7 @@ def _start_time(raw: str | None) -> datetime | None:
         return None
 
 
-def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
+def _cards(sport: Sport, raw: dict, selected_date: date, *, include_rounds: bool = False) -> list[dict]:
     cards = []
     events = raw.get("events") or []
     if sport == "pga":
@@ -86,6 +86,8 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
                 "detail": status.get("shortDetail") or status.get("detail"),
                 "start": comp.get("date") or event.get("date"),
             })
+            if include_rounds:
+                cards[-1]["round_starts"] = get_pga_round_starts(comp)
             if status.get("state") == "in":
                 cards[-1]["pga_leaders"] = get_pga_live_leaders(comp, competition_status)
     else:
@@ -154,7 +156,7 @@ def _cards(sport: Sport, raw: dict, selected_date: date) -> list[dict]:
     return cards
 
 
-def _load(sports: list[Sport], date_key: str, selected_date: date) -> tuple[list[dict], set[Sport], set[Sport]]:
+def _load(sports: list[Sport], date_key: str, selected_date: date, *, include_rounds: bool = False) -> tuple[list[dict], set[Sport], set[Sport]]:
     cards = []
     stale = set()
     unavailable = set()
@@ -162,7 +164,7 @@ def _load(sports: list[Sport], date_key: str, selected_date: date) -> tuple[list
     for sport, future in futures.items():
         try:
             snapshot = future.result()
-            cards.extend(_cards(sport, snapshot.data, selected_date))
+            cards.extend(_cards(sport, snapshot.data, selected_date, include_rounds=include_rounds))
             if snapshot.stale:
                 stale.add(sport)
         except (HTTPException, TypeError, ValueError, AttributeError) as exc:
@@ -173,7 +175,7 @@ def _load(sports: list[Sport], date_key: str, selected_date: date) -> tuple[list
 
 def get_day_slate(sports: list[Sport], selected_date: date) -> dict:
     sports = list(dict.fromkeys(sports))
-    cards, stale, unavailable = _load(sports, selected_date.strftime("%Y%m%d"), selected_date)
+    cards, stale, unavailable = _load(sports, selected_date.strftime("%Y%m%d"), selected_date, include_rounds=True)
     if len(unavailable) == len(sports):
         raise HTTPException(status_code=502, detail="Scores are temporarily unavailable.")
     order = {"in": 0, "pre": 1, "post": 2}

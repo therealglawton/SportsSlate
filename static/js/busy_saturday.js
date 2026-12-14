@@ -172,7 +172,7 @@
     if (pathname === "/api/scoreboard") {
       const sports = params.getAll("sport");
       const dayGames = params.get("date") === today ? games.filter(game => sports.includes(game.sport)) : [];
-      if (params.get("date") === today && sports.includes("pga")) dayGames.push(golfCard(tick));
+      if (params.get("date") === today && sports.includes("pga")) dayGames.push({ ...golfCard(tick), round_starts: [startAt(10)] });
       return json({ games: dayGames, unavailable_sports: [] });
     }
     if (pathname === "/api/live") {

@@ -70,9 +70,40 @@ def _parse_round_tee_time(round_score: dict) -> Optional[str]:
     for category in stats.get("categories") or []:
         for stat in category.get("stats") or []:
             display = stat.get("displayValue")
-            if isinstance(display, str) and re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M|[A-Z]{3})\b", display):
+            if isinstance(display, str) and re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AP]M|[A-Z]{2,5})\b", display):
                 return display.strip()
     return None
+
+
+# ESPN supplies a timezone abbreviation alongside each player's tee time.
+_TEE_OFFSETS = {
+    "UTC": "+0000", "GMT": "+0000", "BST": "+0100",
+    "CET": "+0100", "CEST": "+0200", "AST": "-0400",
+    "EDT": "-0400", "EST": "-0500", "CDT": "-0500", "CST": "-0600",
+    "MDT": "-0600", "MST": "-0700", "PDT": "-0700", "PST": "-0800",
+    "HST": "-1000", "JST": "+0900", "KST": "+0900",
+    "AEST": "+1000", "AEDT": "+1100", "AWST": "+0800",
+}
+
+
+def get_pga_round_starts(competition: dict) -> list[str]:
+    tee_times = {
+        tee_time
+        for competitor in competition.get("competitors") or []
+        for score in competitor.get("linescores") or []
+        if (tee_time := _parse_round_tee_time(score))
+    }
+    starts = set()
+    for tee_time in tee_times:
+        parts = tee_time.split()
+        if len(parts) != 6 or parts[4] not in _TEE_OFFSETS:
+            continue
+        parts[4] = _TEE_OFFSETS[parts[4]]
+        try:
+            starts.add(datetime.strptime(" ".join(parts), "%a %b %d %H:%M:%S %z %Y"))
+        except ValueError:
+            continue
+    return [start.isoformat() for start in sorted(starts)]
 
 
 def _tee_time_sort_key(tee_time: Optional[str]) -> int:
