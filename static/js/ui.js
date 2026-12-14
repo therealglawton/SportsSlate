@@ -3102,7 +3102,6 @@ async function loadGames(yyyymmdd = null, silent = false) {
   if (restored) {
     clearError();
     renderSlate(cached, null, false);
-    if (isFavorites) setScoreStatus("Updating favorites…");
   }
   if (!state.hasData) {
     clearError();

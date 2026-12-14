@@ -957,8 +957,9 @@ test("reopening Favorites renders the full saved slate before refreshing and kee
   const result = await vm.runInContext(`
     (async () => {
       const rendered = [], spinners = [];
+      let status = "";
       clearError = clearTableForFullLoad = setPollingMode = restoreScoreboardScroll = () => {};
-      setScoreStatus = (message, loading) => { if (loading) spinners.push(message); };
+      setScoreStatus = (message, loading) => { status = message; if (loading) spinners.push(message); };
       renderLiveSlate = (data) => rendered.push([data.live?.length, data.upcoming?.length, data.results?.length]);
       favoriteState.account = { id: "fan" };
       favoriteState.items = new Map([["nba:1", { sport: "nba", team_id: "1" }]]);
@@ -970,14 +971,14 @@ test("reopening Favorites renders the full saved slate before refreshing and kee
       let finish;
       fetchScoreData = () => new Promise(resolve => { finish = resolve; });
       const reopen = loadGames();
-      const beforeRefresh = { rendered: rendered.slice(), spinnerCount: spinners.length };
+      const beforeRefresh = { status, rendered: rendered.slice(), spinnerCount: spinners.length };
       finish({ live: [], upcoming: [], results: [], unavailable_sports: ["nba"] });
       await reopen;
       return JSON.stringify({ beforeRefresh, rendered, spinnerCount: spinners.length });
     })()
   `, context);
   assert.deepEqual(JSON.parse(result), {
-    beforeRefresh: { rendered: [[1, 1, 1], [1, 1, 1]], spinnerCount: 1 },
+    beforeRefresh: { status: "", rendered: [[1, 1, 1], [1, 1, 1]], spinnerCount: 1 },
     rendered: [[1, 1, 1], [1, 1, 1]], spinnerCount: 1,
   });
 });
