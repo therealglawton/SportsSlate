@@ -5,6 +5,7 @@ from typing import Literal
 import requests
 from fastapi import HTTPException
 
+from services.volleyball import match_stats
 from services.nhl import add_nhl_power_play
 from services.basketball_situation import basketball_situation
 from services.build import get_torvik_home_win_chance
@@ -253,6 +254,7 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
     }
     if sport == "wvb":
         response["plays"] = raw.get("volleyball_plays", [])
+        response["box_score"] = match_stats(raw, state)
         return response
     if sport == "cbb" and is_pregame(status_type):
         game["kp_home_wp"] = get_torvik_home_win_chance(game, game_date.isoformat())

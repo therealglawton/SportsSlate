@@ -145,6 +145,12 @@ function wireGameDetails() {
       history.replaceState({ ...history.state, sportsSlateGameOrigin: original }, "", "/ui?" + gameReturnParams(selection));
       return;
     }
+    const setButton = event.target.closest("[data-stats-set]");
+    if (setButton) {
+      selection.statsSet = setButton.dataset.statsSet;
+      renderGameDetailsPanels(selection);
+      return;
+    }
     const filter = event.target.closest("[data-play-filter]");
     if (filter) {
       selection.playFilter = filter.dataset.playFilter;
@@ -260,12 +266,15 @@ async function refreshGameDetails(force = false) {
       selection.receivedDetails = true;
     }
     if (selection.sport === "wvb") {
-      if (selection.game === data.game) selection.plays = data.plays || [];
+      if (selection.game === data.game) {
+        selection.plays = data.plays || [];
+        selection.boxScore = data.box_score;
+      }
     } else if (Array.isArray(data.plays)) {
       selection.plays = data.plays;
       selection.playDrives = data.play_drives;
     }
-    if (data.box_score) selection.boxScore = data.box_score;
+    if (selection.sport !== "wvb" && data.box_score) selection.boxScore = data.box_score;
     selection.basketballSituation = data.basketball_situation || null;
     const missingPredictor = isGamePregame(selection.game) && !data.matchup_predictor && selection.matchupPredictor;
     const missingProbability = selection.game.status_state === "in" && !data.win_probability && selection.winProbability;
@@ -383,6 +392,30 @@ function gameStatsEmpty(selection, teamName = "") {
   else if (selection.game.status_state === "pre") note.textContent = "Stats appear once the game starts.";
   else note.textContent = teamName ? "Player stats are unavailable for " + teamName + "." : "Team stats are unavailable for this game.";
   return note;
+}
+
+function volleyballStats(selection) {
+  const controls = $("volleyballSets");
+  const sets = selection.sport === "wvb" && selection.boxScore?.sets;
+  const numbers = Object.keys(sets || {});
+  controls.hidden = !numbers.length;
+  if (!numbers.length) return selection;
+  if (!sets[selection.statsSet]) selection.statsSet = "match";
+  if (controls.dataset.sets !== numbers.join()) {
+    controls.dataset.sets = numbers.join();
+    controls.replaceChildren();
+    for (const value of ["match", ...numbers]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.statsSet = value;
+      button.textContent = value === "match" ? "Match" : "Set " + value;
+      controls.appendChild(button);
+    }
+  }
+  for (const button of controls.children) {
+    button.setAttribute("aria-pressed", String(button.dataset.statsSet === selection.statsSet));
+  }
+  return { ...selection, boxScore: sets[selection.statsSet] || selection.boxScore };
 }
 
 function renderGameTeamStats(selection) {
@@ -685,7 +718,7 @@ function renderGameDetailsPanels(selection) {
   const limited = selection.sport === "mch" && selection.receivedReply;
   const coverage = limited ? collegeHockeyCoverage(selection) : { plays: true, stats: true };
   const showPlays = showGameSections && coverage.plays && (selection.sport !== "wvb" || Boolean(selection.plays?.length));
-  const hasBoxStats = coverage.stats && !["mlb", "wvb"].includes(selection.sport);
+  const hasBoxStats = selection.sport === "wvb" ? Boolean(selection.boxScore) : coverage.stats && selection.sport !== "mlb";
   const hasLineScore = Boolean(selection.game.period_scores?.length);
   const showStatsTab = showGameSections && (hasBoxStats || hasLineScore);
   const showStats = showStatsTab && (selection.section === "stats" || !showPlays);
@@ -714,14 +747,15 @@ function renderGameDetailsPanels(selection) {
   const showTeamStats = hasBoxStats && selection.statsView === "team";
   $("gameDetailsTeamPanel").hidden = !showTeamStats;
   $("gameDetailsPlayerPanel").hidden = !hasBoxStats || showTeamStats;
+  const stats = volleyballStats(selection);
   if (!hasBoxStats) return;
   for (const button of views.querySelectorAll("[data-game-stats-view]")) {
     const view = button.dataset.gameStatsView;
     if (view !== "team") button.textContent = gameTeamName(selection.game, view);
     button.setAttribute("aria-pressed", String(view === selection.statsView));
   }
-  if (showTeamStats) renderGameTeamStats(selection);
-  else renderGamePlayerStats(selection);
+  if (showTeamStats) renderGameTeamStats(stats);
+  else renderGamePlayerStats(stats);
 }
 
 function renderGameHeaderSituation(selection) {

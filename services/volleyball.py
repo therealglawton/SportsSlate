@@ -110,3 +110,85 @@ def update_match(event, day):
     if final and 3 in wins.values():
         status["type"].update(state="post", name="STATUS_FINAL", shortDetail="Final", completed=True)
     event["volleyball_plays"] = plays
+    event["volleyball_match"] = (contest, reverse)
+
+
+ATTACK = {"kills": "Kills", "attackErrors": "Attack errors", "attackAttempts": "Attempts",
+          "hittingPercentage": "Hitting %"}
+TOTALS = {**ATTACK, "assists": "Assists", "serviceAces": "Aces", "serviceErrors": "Serve errors",
+          "digs": "Digs", "blockSolos": "Solo blocks", "blockAssists": "Block assists"}
+PLAYER = {"kills": "K", "assists": "A", "serviceAces": "SA", "digs": "DIG", "attackErrors": "E",
+          "attackAttempts": "TA", "hittingPercentage": "PCT", "blockSolos": "BS", "blockAssists": "BA"}
+KILL = re.compile(r"Kill by (.+?)(?: \(from (.+?)\))?\.?$", re.I)
+ACE = re.compile(r"Service ace (?:by (.+?)|\((.+?)\))\.?$", re.I)
+
+
+def _comparison(stats, fields):
+    return [{"label": label, **{side: values.get(key) for side, values in stats.items()}}
+            for key, label in fields.items() if any(values.get(key) not in (None, "") for values in stats.values())]
+
+
+def _group(name, fields, rows):
+    columns = [{"label": label, "description": TOTALS[key]} for key, label in fields.items()]
+    return [{"name": name, "columns": columns, "rows": rows}] if rows else []
+
+
+def _set_players(plays, number, roster):
+    counts = {}
+    for play in plays:
+        if play["period"] != number or not play["scoring"]:
+            continue
+        kill = KILL.fullmatch(play["text"])
+        ace = ACE.fullmatch(play["text"])
+        if kill:
+            credits = [(kill[1], 0), (kill[2], 1)]
+        elif ace:
+            credits = [(ace[1] or ace[2], 2)]
+        else:
+            continue
+        for name, column in credits:
+            if name in roster and roster[name]:
+                counts.setdefault(name, [0, 0, 0])[column] += 1
+    fields = {"kills": "K", "assists": "A", "serviceAces": "SA"}
+    return {side: _group("Recorded in play-by-play", fields, [
+        {"name": name, "values": values} for name, values in counts.items() if roster[name] == side
+    ]) for side in ("away", "home")}
+
+
+def box_score(payload, reverse, plays):
+    boxes = {str(box["teamId"]): box for box in payload["teamBoxscore"]}
+    totals, players, sets, roster = {}, {}, {}, {}
+    for team in payload["teams"]:
+        side = "home" if team["isHome"] != reverse else "away"
+        box = boxes[str(team["teamId"])]
+        totals[side] = box["teamStats"]
+        for line in totals[side].get("sets") or []:
+            sets.setdefault(int(line["game"]), {})[side] = line
+        rows = []
+        for player in box.get("playerStats") or []:
+            if player.get("participated") is False:
+                continue
+            name = f'{player["firstName"]} {player["lastName"]}'.strip()
+            roster[name] = side if name not in roster else None
+            rows.append({"name": name, "values": [player.get(key) or "—" for key in PLAYER]})
+        players[side] = _group("Match totals", PLAYER, rows)
+    if len(totals) != 2:
+        raise ValueError("Missing team")
+    periods = {number: {"team": _comparison(sets.get(number, {}), ATTACK),
+                        "players": _set_players(plays, number, roster)}
+               for number in sorted({play["period"] for play in plays})}
+    return {"team": _comparison(totals, TOTALS), "players": players, "sets": periods}
+
+
+def match_stats(event, state):
+    if not event.get("volleyball_match"):
+        return None
+    contest, reverse = event["volleyball_match"]
+    try:
+        data = cache.get(("box", contest, state), lambda: _fetch(f"/game/{contest}/boxscore"),
+                         ttl=10 if state == "in" else 1800, max_stale=0).data
+        if str(data["contestId"]) == contest:
+            return box_score(data, reverse, event["volleyball_plays"])
+    except (requests.RequestException, KeyError, TypeError, ValueError, AttributeError) as exc:
+        logger.debug("Volleyball stats unavailable for %s (%s)", contest, type(exc).__name__)
+    return None

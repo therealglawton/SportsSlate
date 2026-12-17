@@ -475,10 +475,17 @@ class GameDetailsTests(unittest.TestCase):
             ]}]}
             for index, scores in enumerate([[(25, 23), (24, 25), (26, 28)], [(2, 4)]], 1)
         ]}
+        payload["periods"][1]["playbyplayStats"][0]["plays"][0]["playText"] = "Kill by Sam Lee."
+        box = {"contestId": 42, "teams": [{"teamId": 1, "isHome": True}, {"teamId": 2, "isHome": False}],
+               "teamBoxscore": [
+                   {"teamId": 1, "teamStats": {"kills": "15", "sets": [{"game": "2", "kills": "3"}]},
+                    "playerStats": [{"firstName": "Sam", "lastName": "Lee", "kills": "6"}]},
+                   {"teamId": 2, "teamStats": {"kills": "12"}},
+               ]}
         with (
             patch.object(espn, "request_scoreboard", return_value={"events": [event]}),
             patch.object(volleyball, "cache", SnapshotCache()),
-            patch.object(volleyball, "_fetch", side_effect=[schedule, payload]),
+            patch.object(volleyball, "_fetch", side_effect=[schedule, payload, box]),
             patch.object(espn, "snapshots", SnapshotCache()),
         ):
             card, = slate.get_live_slate(["wvb"], date(2026, 12, 17))["live"]
@@ -487,6 +494,10 @@ class GameDetailsTests(unittest.TestCase):
         self.assertEqual(card["period_scores"], details["game"]["period_scores"])
         self.assertEqual(card["period_scores"][-1], {"period": 2, "away": 4, "home": 2})
         self.assertEqual(details["plays"][0]["score_after"], {"away": 4, "home": 2})
+        stats = details["box_score"]
+        self.assertEqual(stats["team"][0]["away"], "15")
+        self.assertEqual(stats["sets"][2]["team"][0]["away"], "3")
+        self.assertEqual(stats["sets"][2]["players"]["away"][0]["rows"][0]["values"], [1, 0, 0])
 
     def test_volleyball_board_and_overlay_share_live_set_scores(self):
         event = game("123", "in")
