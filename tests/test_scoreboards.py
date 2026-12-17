@@ -499,6 +499,22 @@ class GameDetailsTests(unittest.TestCase):
         self.assertEqual(stats["sets"][2]["team"][0]["away"], "3")
         self.assertEqual(stats["sets"][2]["players"]["away"][0]["rows"][0]["values"], [1, 0, 0])
 
+    def test_volleyball_shows_individual_subs_in_rally_order(self):
+        from services.volleyball import rally_log
+        entries = [
+            {"playText": "Indiana starters: A, B, C."},
+            {"playText": "Kill by A.", "homeScore": 1, "visitorScore": 0},
+            {"playText": "Indiana subs: Audrey Jackson.", "clock": "00:21"},
+            {"playText": "Indiana subs: A; B; A.", "clock": "00:22"},
+            {"playText": "Service error.", "homeScore": 1, "visitorScore": 1},
+            {"playText": "Indiana subs: A.", "clock": "00:00:00"},
+        ]
+        period = {"periodNumber": 1, "playbyplayStats": [{"plays": entries}]}
+        _, _, plays = rally_log({"periods": [period]}, False)
+        self.assertEqual([play["text"] for play in plays],
+                         ["Service error.", "Indiana subs: Audrey Jackson.", "Kill by A."])
+        self.assertFalse(plays[1]["scoring"])
+
     def test_volleyball_board_and_overlay_share_live_set_scores(self):
         event = game("123", "in")
         competition = event["competitions"][0]

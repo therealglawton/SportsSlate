@@ -902,9 +902,7 @@ function renderGamePlayLog(selection) {
   const { sport, game } = selection;
   const football = sport === "nfl" || sport === "cfb";
   const lastPlay = game.football_live?.last_play;
-  const entries = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
-  // NCAA sometimes appends the entire substitution list after the set-winning point.
-  const plays = sport === "wvb" ? entries.filter(play => !/\b(?:subs|starters):/i.test(play.text)) : entries;
+  const plays = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
   $("gameDetailsPlays").hidden = !plays.length;
   $("gameDetailsNoPlays").hidden = plays.length > 0 || game.status_state === "pre" || !selection.receivedReply;
   const filters = gamePlayFilters(sport, plays, game.status_detail);

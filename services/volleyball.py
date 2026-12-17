@@ -42,6 +42,16 @@ def _contest(event, games):
     return matches[0] if len(matches) == 1 else None
 
 
+def _is_lineup(text, clock):
+    if re.search(r"\bstarters:", text, re.I):
+        return True
+    if not re.search(r"\bsubs:", text, re.I):
+        return False
+    # NCAA appends substitution summaries after the final rally, sometimes
+    # even a single name. Those entries have an all-zero timestamp.
+    return ";" in text or bool(re.fullmatch(r"0+(?::0+)+(?:\.0+)?", clock))
+
+
 def rally_log(payload, reverse):
     wins = {"away": 0, "home": 0}
     lines = []
@@ -62,7 +72,7 @@ def rally_log(payload, reverse):
                         raise ValueError("Incomplete rally sequence")
                     away, home = a, h
                     play["score_after"] = {"away": away, "home": home}
-                if text:
+                if text and not _is_lineup(text, str(entry.get("clock") or group.get("clock") or "")):
                     plays.append(play)
         # Challenges can reverse a point. Use the last published score in each set.
         if max(away, home) >= (15 if number == 5 else 25) and abs(away - home) >= 2:
