@@ -894,7 +894,7 @@ function gamePlayFilters(sport, plays, statusDetail) {
   if (!filters.length || plays.some(play => !Number.isInteger(play.period) || play.period < 1)) {
     filters.unshift(["unassigned", "Game plays"]);
   }
-  filters.push(["scoring", "Scoring plays"]);
+  if (sport !== "wvb") filters.push(["scoring", "Scoring plays"]);
   return filters;
 }
 
@@ -902,11 +902,13 @@ function renderGamePlayLog(selection) {
   const { sport, game } = selection;
   const football = sport === "nfl" || sport === "cfb";
   const lastPlay = game.football_live?.last_play;
-  const plays = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
+  const entries = selection.plays?.length ? selection.plays : lastPlay ? [{ text: lastPlay }] : [];
+  // NCAA sometimes appends the entire substitution list after the set-winning point.
+  const plays = sport === "wvb" ? entries.filter(play => !/\b(?:subs|starters):/i.test(play.text)) : entries;
   $("gameDetailsPlays").hidden = !plays.length;
   $("gameDetailsNoPlays").hidden = plays.length > 0 || game.status_state === "pre" || !selection.receivedReply;
   const filters = gamePlayFilters(sport, plays, game.status_detail);
-  const defaultFilter = sport === "mlb" ? "all" : filters.at(-2)[0];
+  const defaultFilter = filters.at(sport === "wvb" ? -1 : -2)[0];
   const filter = filters.some(([value]) => value === selection.playFilter) ? selection.playFilter : defaultFilter;
   const scoring = filter === "scoring";
   const list = $("gameDetailsPlayList");
