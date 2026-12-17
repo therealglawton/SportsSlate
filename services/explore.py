@@ -6,6 +6,8 @@ from urllib.parse import urlencode, urlsplit
 
 import requests
 
+from services.feed_text import feed_json
+
 from services.espn import ESPN_TEAMS_URLS
 from services.snapshots import SnapshotCache
 from utils.dates import TZ
@@ -59,7 +61,7 @@ def _feed(url: str, *, ttl: int, **params) -> dict | None:
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        data = response.json()
+        data = feed_json(response)
         if not isinstance(data, dict):
             raise ValueError("ESPN returned an invalid document")
         return data

@@ -5,6 +5,8 @@ from datetime import datetime
 
 import requests
 
+from services.feed_text import feed_json
+
 from services.snapshots import SnapshotCache
 
 BASE = "https://ncaa-api.henrygd.me"
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 def _fetch(path):
     response = requests.get(BASE + path, timeout=2)
     response.raise_for_status()
-    return response.json()
+    return feed_json(response)
 
 
 def _school(name):

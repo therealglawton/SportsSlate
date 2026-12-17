@@ -6,6 +6,8 @@ from math import isfinite
 
 import requests
 
+from services.feed_text import feed_json, repair_text
+
 from normalize import normalize_team
 from services.snapshots import snapshots
 
@@ -26,7 +28,7 @@ PREGAME_LINE = re.compile(
 def _load_schedule(season: int) -> dict[str, list[dict]]:
     response = requests.get(SCHEDULE_URL.format(season=season), timeout=5)
     response.raise_for_status()
-    rows = response.json()
+    rows = feed_json(response)
     if not isinstance(rows, list) or not rows:
         raise ValueError("Torvik returned an invalid schedule")
 
@@ -97,7 +99,7 @@ def fetch_projections(day: str) -> list[dict]:
 def _load_team_ratings(season: int) -> dict[str, dict]:
     response = requests.get(TEAM_RATINGS_URL.format(season=season), timeout=5)
     response.raise_for_status()
-    rows = csv.DictReader(StringIO(response.content.decode("utf-8-sig")))
+    rows = csv.DictReader(StringIO(repair_text(response.content.decode("utf-8-sig"))))
     expected = {"team", *TEAM_RATING_COLUMNS.values()}
     if not expected.issubset(rows.fieldnames or []):
         raise ValueError("Torvik returned invalid team ratings")

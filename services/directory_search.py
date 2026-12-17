@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
+from services.feed_text import feed_json
+
 from services.espn import ESPN_TEAMS_URLS
 from services.explore import numeric_id
 from services.snapshots import SnapshotCache
@@ -24,7 +26,7 @@ logger = logging.getLogger(__name__)
 def _fetch_players(query: str) -> list[dict]:
     response = requests.get(PLAYER_SEARCH_URL, params={"query": query, "type": "player", "limit": 24}, timeout=3)
     response.raise_for_status()
-    payload = response.json()
+    payload = feed_json(response)
     if not isinstance(payload, dict) or payload.get("errors"):
         raise ValueError("ESPN returned an invalid player search response")
     terms = search_words(query)
@@ -61,7 +63,7 @@ def _fetch_pga_directory() -> list[dict]:
     def page(number: int) -> dict:
         response = requests.get(PGA_ATHLETES_URL, params={"limit": 1000, "page": number}, timeout=3)
         response.raise_for_status()
-        data = response.json()
+        data = feed_json(response)
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise ValueError("ESPN returned an invalid PGA directory")
         return data

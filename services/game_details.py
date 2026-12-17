@@ -3,6 +3,8 @@ from datetime import date
 from typing import Literal
 
 import requests
+
+from services.feed_text import feed_json
 from fastapi import HTTPException
 
 from services.volleyball import match_stats
@@ -26,7 +28,7 @@ def _fetch_espn_summary(sport: GameSport, event_id: str) -> dict:
     url = ESPN_SCOREBOARD_URLS[sport].removesuffix("/scoreboard") + "/summary"
     response = requests.get(url, params={"event": event_id}, timeout=2)
     response.raise_for_status()
-    return response.json()
+    return feed_json(response)
 
 
 def _summary_competition(payload: dict) -> dict:

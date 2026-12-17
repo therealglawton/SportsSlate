@@ -1,5 +1,7 @@
 import os
 import requests
+
+from services.feed_text import feed_json
 from fastapi import HTTPException
 from utils.dates import kp_date
 from services.cache_sqlite import init_cache, cached_call
@@ -51,7 +53,7 @@ def fetch_fanmatch(date_kp: str) -> list[dict]:
             body_text = r.text or ""
             no_games = False
             try:
-                err = r.json()
+                err = feed_json(r)
                 if isinstance(err, dict) and "error" in err and "No games found for the specified date" in err["error"]:
                     no_games = True
             except Exception:
@@ -66,7 +68,7 @@ def fetch_fanmatch(date_kp: str) -> list[dict]:
                 detail={"source": "kenpom", "requested_url": r.url, "status_code": r.status_code, "body_preview": r.text[:800]},
             )
         try:
-            data = r.json()
+            data = feed_json(r)
         except Exception as ex:
             raise HTTPException(
                 status_code=500,

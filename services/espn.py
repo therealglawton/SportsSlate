@@ -3,6 +3,8 @@ import re
 from datetime import datetime
 
 import requests
+
+from services.feed_text import feed_json
 from fastapi import HTTPException
 from utils.dates import TZ
 from normalize import matchup_key
@@ -89,7 +91,7 @@ def request_scoreboard(url: str, params: dict) -> dict:
             detail={"source": "espn", "requested_url": r.url, "status_code": r.status_code, "body_preview": r.text[:800]},
         )
     try:
-        return validate_scoreboard(r.json())
+        return validate_scoreboard(feed_json(r))
     except requests.exceptions.JSONDecodeError as exc:
         raise HTTPException(status_code=502, detail="ESPN returned an invalid scoreboard.") from exc
 
@@ -110,7 +112,7 @@ def get_team_directory_snapshot(sport: str) -> Snapshot:
     def fetch() -> list[dict]:
         response = requests.get(ESPN_TEAMS_URLS[sport], params={"limit": 1000}, timeout=5)
         response.raise_for_status()
-        payload = response.json()
+        payload = feed_json(response)
         rows = payload["sports"][0]["leagues"][0]["teams"]
         teams = {}
         for row in rows:
@@ -139,7 +141,7 @@ def get_volleyball_conference_teams(season: int, group_id: str) -> frozenset[str
             timeout=5,
         )
         response.raise_for_status()
-        payload = response.json()
+        payload = feed_json(response)
         items = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(items, list) or not items or payload.get("count") != len(items):
             raise ValueError("Incomplete ESPN volleyball conference roster")

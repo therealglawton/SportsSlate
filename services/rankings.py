@@ -4,6 +4,8 @@ import re
 
 import requests
 
+from services.feed_text import feed_json, repair_text
+
 from normalize import normalize_team
 from services.espn import get_team_directory_snapshot
 from services.explore import FeedUnavailable, _feed, _image, _sport_path, _team
@@ -98,7 +100,7 @@ def get_power_rankings(sport: str) -> dict:
     def fetch():
         search = requests.get(ESPN_SEARCH, params={"query": f"{sport.upper()} power rankings", "type": "article", "limit": 15}, timeout=5)
         search.raise_for_status()
-        results = [item for group in search.json().get("results", []) for item in group.get("contents", [])]
+        results = [item for group in feed_json(search).get("results", []) for item in group.get("contents", [])]
         title = re.compile(rf"\b{sport}\s+power rankings\b", re.I)
         article_path = re.compile(rf"https://www\.espn\.com/{sport}/story/_/id/(\d+)(?:/[a-z0-9-]+)?", re.I)
         candidates = []
@@ -113,8 +115,10 @@ def get_power_rankings(sport: str) -> dict:
         _, url = max(candidates)
         response = requests.get(url, headers={"User-Agent": "SportsSlate/1.0", "Accept": "text/html"}, timeout=5)
         response.raise_for_status()
-        rows = _article_rows(response.text, get_team_directory_snapshot(sport).data, PRO_LEAGUES[sport])
-        published = PUBLISHED.search(response.text)
+        response.encoding = "utf-8-sig"
+        article = repair_text(response.text)
+        rows = _article_rows(article, get_team_directory_snapshot(sport).data, PRO_LEAGUES[sport])
+        published = PUBLISHED.search(article)
         return {
             "title": "ESPN Power Rankings", "rows": rows, "source": url,
             "date": _date_label(published[1]) if published else "",

@@ -4,6 +4,8 @@ from datetime import datetime
 
 import requests
 
+from services.feed_text import feed_json
+
 from services.snapshots import snapshots
 from utils.dates import TZ
 
@@ -14,7 +16,7 @@ def _fetch_power_plays(day: str) -> dict:
     try:
         response = requests.get(f"https://api-web.nhle.com/v1/score/{day}", timeout=1.5)
         response.raise_for_status()
-        payload = response.json()
+        payload = feed_json(response)
     except (requests.RequestException, ValueError):
         return {}
 

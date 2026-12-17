@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 import requests
+
+from services.feed_text import feed_json
 from fastapi import HTTPException
 
 from services.espn_analytics import latest_win_probability, matchup_predictor
@@ -386,7 +388,7 @@ def _fetch_summary_for_event(event_id: str, timeout: int = 12) -> Optional[Dict[
     try:
         r = requests.get(SUMMARY_URL, params={"event": event_id}, timeout=timeout, headers=REQUEST_HEADERS)
         r.raise_for_status()
-        j = r.json()
+        j = feed_json(r)
         player_name_by_id = _player_name_map_from_summary(j)
         found_probables = _find_probables_in_obj(j)
         found_live = _live_from_situation(j.get("situation"), player_name_by_id=player_name_by_id)
@@ -440,7 +442,7 @@ def get_mlb_scoreboard_snapshot(date_yyyymmdd: str, timeout: int = 8) -> Snapsho
                 SCOREBOARD_URL, params={"dates": date_yyyymmdd, "limit": 500}, timeout=timeout, headers=REQUEST_HEADERS
             )
             response.raise_for_status()
-            return validate_scoreboard(response.json())
+            return validate_scoreboard(feed_json(response))
         except requests.RequestException as exc:
             raise HTTPException(status_code=502, detail="ESPN baseball scores are temporarily unavailable.") from exc
 

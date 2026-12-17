@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 import requests
+
+from services.feed_text import feed_json
 from fastapi import HTTPException
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
@@ -255,7 +257,7 @@ def get_pga_scoreboard_snapshot(date_yyyymmdd: Optional[str] = None, timeout: in
         try:
             response = requests.get(PGA_SCOREBOARD_URL, params=params, timeout=timeout, headers=REQUEST_HEADERS)
             response.raise_for_status()
-            return validate_scoreboard(response.json())
+            return validate_scoreboard(feed_json(response))
         except requests.RequestException as exc:
             raise HTTPException(status_code=502, detail="ESPN golf scores are temporarily unavailable.") from exc
 
@@ -306,7 +308,7 @@ def _pga_player_status(event_id: str, competition_id: str, player_id: str) -> st
         url = PGA_COMPETITOR_STATUS_URL.format(event_id, competition_id, player_id)
         response = requests.get(url, timeout=2, headers=REQUEST_HEADERS)
         response.raise_for_status()
-        status = response.json()
+        status = feed_json(response)
         return next((label for label in (status.get("displayValue"), (status.get("type") or {}).get("shortDetail"))
                      if label in INACTIVE_PLAYER_LABELS), None)
 
