@@ -1057,17 +1057,21 @@ test("Live Now and league dates reuse complete responses while a refresh is pend
   assert.deepEqual(JSON.parse(result), { beforeRefresh: { rendered, spinners: 3 }, rendered });
 });
 
-test("prefetch ranks only visible tabs, spaces requests and stops after one pass", async () => {
+test("prefetch prioritizes visible tabs, refills three slots and stops after one pass", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`
     (async () => {
       const timers = [], urls = [];
       setTimeout = (fn, delay) => { timers.push({fn, delay}); return timers.length; };
-      state.visibleSports = ["mlb", "nba", "nhl", "cfb"];
+      state.visibleSports = ["mlb", "nba", "nhl", "cfb", "wvb"];
       state.sport = "mlb";
       recordSportVisit("nfl"); recordSportVisit("nfl"); recordSportVisit("nfl");
       recordSportVisit("nhl"); recordSportVisit("nhl"); recordSportVisit("nba");
-      fetchScoreData = async url => { urls.push(url); return {games: []}; };
+      const finishes = [];
+      fetchScoreData = url => {
+        urls.push(url);
+        return new Promise(resolve => finishes.push(() => resolve({games: []})));
+      };
       schedulePrefetch();
       prefetchReady = true;
       schedulePrefetch();
@@ -1083,19 +1087,26 @@ test("prefetch ranks only visible tabs, spaces requests and stops after one pass
       const blocked = timers.length;
       navigator.connection.saveData = false;
       schedulePrefetch();
-      await timers[0].fn();
-      await timers[1].fn();
-      await timers[2].fn();
+      timers[0].fn();
+      const first = urls.length;
+      finishes[1]();
+      await Promise.resolve();
+      timers[1].fn();
+      const refill = warming.size;
+      finishes.forEach(finish => finish());
+      await Promise.resolve();
       schedulePrefetch();
-      return JSON.stringify({blocked, delays: timers.map(t => t.delay), urls, size:lastScoreboardSlates.size});
+      return JSON.stringify({blocked, first, refill, delays: timers.map(t => t.delay), urls, size:lastScoreboardSlates.size});
     })()
   `, context);
   const data = JSON.parse(result);
   assert.equal(data.blocked, 0);
-  assert.deepEqual(data.delays, [1000, 1000, 5000]);
-  assert.deepEqual(data.urls.map(url => new URLSearchParams(url.split("?")[1]).get("sport")), ["nhl","nba","cfb"]);
+  assert.equal(data.first, 3);
+  assert.equal(data.refill, 3);
+  assert.deepEqual(data.delays, [0, 0]);
+  assert.deepEqual(data.urls.map(url => new URLSearchParams(url.split("?")[1]).get("sport")), ["nhl","nba","cfb","wvb"]);
   assert.match(data.urls[2], /fbs_only=true/);
-  assert.equal(data.size, 3);
+  assert.equal(data.size, 4);
 });
 
 test("opening a warming tab shares its request, and hidden prefetch is discarded", async () => {
@@ -1106,30 +1117,29 @@ test("opening a warming tab shares its request, and hidden prefetch is discarded
       todayIsoLocal = () => "2025-11-15";
       prefetchReady = state.hasData = true;
       state.visibleSports = ["nba", "nhl"];
-      let finish, calls = 0, signal;
+      let start;
+      setTimeout = fn => { start = fn; return 1; };
+      const requests = [];
       const renders = [];
       applySortAndRender = () => renders.push(state.games[0].event_id);
       fetchScoreData = (url, timeout, options, controller) => {
-        calls++;
-        signal = controller?.signal;
-        return new Promise(resolve => {finish = resolve;});
+        return new Promise(resolve => requests.push({resolve, signal:controller.signal}));
       };
-      const first = prefetchSport();
-      await prefetchSport();
+      schedulePrefetch();
+      start();
       state.sport = "nba";
       state.hasData = false;
       const opening = loadGames();
-      finish({games:[{event_id:"nba-game"}]});
-      await Promise.all([first, opening]);
-      const second = prefetchSport();
       document.hidden = true;
       pausePrefetch();
-      finish({games:[{event_id:"hidden"}]});
-      await second;
-      return JSON.stringify({calls, renders, aborted:signal.aborted, size:lastScoreboardSlates.size});
+      requests[0].resolve({games:[{event_id:"nba-game"}]});
+      requests[1].resolve({games:[{event_id:"hidden"}]});
+      await opening;
+      return JSON.stringify({calls:requests.length, renders, aborted:requests.map(r => r.signal.aborted),
+        size:lastScoreboardSlates.size});
     })()
   `, context);
-  assert.deepEqual(JSON.parse(result), {calls:2, renders:["nba-game"], aborted:true, size:1});
+  assert.deepEqual(JSON.parse(result), {calls:2, renders:["nba-game"], aborted:[false,true], size:1});
 });
 
 test("Favorites warms before the first tap and only restores matching, recent selections", async () => {

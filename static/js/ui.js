@@ -223,7 +223,7 @@ function applyScoreboardPreferences(preferences, initial = false) {
   );
 
   state.visibleSports = visibleSports;
-  if (!initial && warming && !visibleSports.includes(warming.sport)) pausePrefetch();
+  if (!initial) pausePrefetch(visibleSports);
   state.liveMajorOnly = majorOnly;
   state.filters = { cbb, cfb };
   if ($("liveMajorOnly")) $("liveMajorOnly").checked = majorOnly;
@@ -511,7 +511,7 @@ function updateAutomaticEmpty(leagues) {
 function displayScoreboardLeagues(leagues) {
   const changed = state.visibleSports.join(",") !== leagues.join(",");
   state.visibleSports = leagues;
-  if (warming && !leagues.includes(warming.sport)) pausePrefetch();
+  pausePrefetch(leagues);
   schedulePrefetch();
   updateAutomaticEmpty(leagues);
   if (!changed) return;
@@ -2906,7 +2906,7 @@ function completeBoard(sport, data) {
   return Array.isArray(data.games) && (sport !== "nfl" || Array.isArray(data.weeks));
 }
 
-function restoredScoreboard(sport, key) {
+function restoredScoreboard(sport, key, maxAge = boardMaxAge) {
   const current = lastScoreboardSlates.get(key);
   if (current) return current;
   try {
@@ -2916,7 +2916,7 @@ function restoredScoreboard(sport, key) {
     const data = saved.data;
     const live = sport === "live" || data.event?.status?.state === "in"
       || data.games?.some(game => game.status_state === "in" || game.state === "in" || game.status === "live");
-    if (age >= 0 && age < (live ? liveBoardMaxAge : boardMaxAge)) return data;
+    if (age >= 0 && age < (live ? Math.min(liveBoardMaxAge, maxAge) : maxAge)) return data;
   } catch { /* An unreadable snapshot falls back to the network. */ }
   return null;
 }
@@ -2967,7 +2967,8 @@ function recordSportVisit(sport) {
 const warmedSports = new Set();
 let prefetchReady = false;
 let prefetchTimer = null;
-let warming = null;
+const warming = new Map();
+const prefetchLimit = 3;
 
 function nextSport() {
   return state.visibleSports.filter(sport => ALL_SPORTS.includes(sport)
@@ -2982,25 +2983,29 @@ function canPrefetch() {
 }
 
 function schedulePrefetch() {
-  if (warming || prefetchTimer !== null || !canPrefetch() || !nextSport()) return;
-  prefetchTimer = setTimeout(prefetchSport, warmedSports.size < 2 ? 1000 : 5000);
+  if (warming.size >= prefetchLimit || prefetchTimer !== null || !canPrefetch() || !nextSport()) return;
+  // Yield to the current render, then fill each free slot independently.
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null;
+    while (canPrefetch() && warming.size < prefetchLimit) {
+      const sport = nextSport();
+      if (!sport) break;
+      warmedSports.add(sport);
+      prefetchSport(sport);
+    }
+  }, 0);
 }
 
-async function prefetchSport() {
-  prefetchTimer = null;
-  if (!canPrefetch() || warming) return;
-  const sport = nextSport();
-  if (!sport) return;
-  warmedSports.add(sport);
+async function prefetchSport(sport) {
   const today = todayIsoLocal();
   const date = sport === "nfl" ? state.nflWeekDate : sport === "pga" ? ""
     : $("datePicker")?.value || getPersistedDate() || today;
   const url = scheduleUrl(sport, date);
   const key = url + "|" + today + "|";
-  if (lastScoreboardSlates.has(key)) return schedulePrefetch();
+  if (restoredScoreboard(sport, key, 30000)) return;
   const controller = new AbortController();
   const task = { sport, key, controller, claimed: false };
-  warming = task;
+  warming.set(key, task);
   try {
     task.promise = fetchScoreData(url, 15000, { priority: "low" }, controller);
     const data = await task.promise;
@@ -3011,15 +3016,20 @@ async function prefetchSport() {
   } catch {
     // A speculative failure must never replace the active scoreboard with an error.
   } finally {
-    warming = null;
+    warming.delete(key);
+    if (controller.signal.aborted && !task.claimed) warmedSports.delete(sport);
     schedulePrefetch();
   }
 }
 
-function pausePrefetch() {
-  if (prefetchTimer !== null) clearTimeout(prefetchTimer);
-  prefetchTimer = null;
-  if (warming && !warming.claimed) warming.controller.abort();
+function pausePrefetch(keep = []) {
+  if (!keep.length && prefetchTimer !== null) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+  for (const task of warming.values()) {
+    if (!task.claimed && !keep.includes(task.sport)) task.controller.abort();
+  }
 }
 
 const savedSlateKey = scoreboardStorageKey("favoritesSlate");
@@ -3195,7 +3205,8 @@ async function loadGames(yyyymmdd = null, silent = false) {
     clearError();
     setScoreStatus(sport === "pga" ? "Loading leaderboard…" : "Loading scores…", true);
   }
-  const pending = warming?.key === viewKey && !warming.controller.signal.aborted ? warming : null;
+  const task = warming.get(viewKey);
+  const pending = task?.controller.signal.aborted ? null : task;
   if (pending) pending.claimed = true;
   else if (!silent) pausePrefetch();
   const request = ++state.latestRequest;
@@ -3351,7 +3362,7 @@ function boot() {
   prefetchReady = !accountBar || accountBar.hidden;
   document.addEventListener("visibilitychange", () => document.hidden ? pausePrefetch() : schedulePrefetch());
   window.addEventListener("online", schedulePrefetch);
-  window.addEventListener("offline", pausePrefetch);
+  window.addEventListener("offline", () => pausePrefetch());
   const initial = initialPreferences(Boolean(accountBar && !accountBar.hidden));
   // A slow account service must not block public scores indefinitely.
   if (waitingForLivePreferences) setTimeout(finishLivePreferencesCheck, 2500);
