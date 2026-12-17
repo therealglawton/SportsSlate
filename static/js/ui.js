@@ -129,6 +129,7 @@ function rememberPreferences(id, saved) {
     const { visible_sports, live_major_only, game_card_view, cbb_min_thrill,
       cbb_conference, cfb_conference, cfb_division } = saved;
     localStorage.setItem(preferenceKey, JSON.stringify({ id, preferences: {
+      league_selection_mode: saved.league_selection_mode ?? "manual", automatic_leagues: saved.automatic_leagues,
       visible_sports, live_major_only, game_card_view, cbb_min_thrill,
       cbb_conference, cfb_conference, cfb_division,
     } }));
@@ -144,8 +145,11 @@ function initialPreferences(accountsEnabled) {
     try {
       const { id, preferences } = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
       const sports = preferences?.visible_sports;
+      const automatic = preferences?.automatic_leagues;
       if (typeof id === "string" && id && preferences && typeof preferences === "object"
           && !Array.isArray(preferences)
+          && (automatic == null || (Array.isArray(automatic) && automatic.length
+              && automatic.every(sport => ALL_SPORTS.includes(sport))))
           && (sports == null || (Array.isArray(sports) && sports.length
               && sports.every(sport => ALL_SPORTS.includes(sport))))) {
         restoredAccount = id;
@@ -199,7 +203,10 @@ function applyScoreboardPreferences(preferences, initial = false) {
   setGameCardView(preferences.game_card_view);
   state.manualLeagues = preferences.visible_sports ?? ALL_SPORTS;
   state.automaticLeagues = preferences.automatic_leagues ?? ALL_SPORTS;
-  state.leagueSelectionMode = preferenceSync && preferences.league_selection_mode === "automatic" ? "automatic" : "manual";
+  const canRestore = initial && restoredAccount;
+  state.leagueSelectionMode = (preferenceSync || canRestore) && preferences.league_selection_mode === "automatic"
+    ? "automatic" : "manual";
+  if (state.leagueSelectionMode === "automatic") restoreLeagueSchedule();
   const visibleSports = selectedScoreboardLeagues();
   updateAutomaticEmpty(visibleSports);
   if (state.leagueSelectionMode === "automatic") refreshLeagueSchedule();
@@ -260,7 +267,10 @@ function setScoreboardPreferencesAccount(user) {
     if (state.sport === "live") loadGames();
   }
   if (previous || changedAccount) applyScoreboardPreferences(guestScoreboardPreferences());
-  if (preferenceSync) return syncScoreboardPreferences();
+  if (preferenceSync) {
+    if (waitingForLivePreferences) refreshLeagueSchedule();
+    return syncScoreboardPreferences();
+  }
   finishLivePreferencesCheck();
 }
 
@@ -468,6 +478,22 @@ function wireTabs() {
 let leagueSchedule = null;
 let leagueScheduleRequest = null;
 
+const leagueScheduleKey = scoreboardStorageKey("leagueSchedule");
+
+function restoreLeagueSchedule() {
+  const date = todayIsoLocal();
+  if (leagueSchedule?.date === date) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(leagueScheduleKey));
+    if (saved?.date !== date || saved.midnight !== Date.parse(date + "T00:00:00")
+        || !Array.isArray(saved.playing) || !saved.playing.every(sport => ALL_SPORTS.includes(sport))) return;
+    // Start scores immediately, but always recheck the schedule in the background.
+    leagueSchedule = { date, playing: new Set(saved.playing), unavailable: new Set(), checkedAt: 0 };
+  } catch {
+    // Without storage, use the normal schedule request.
+  }
+}
+
 function selectedScoreboardLeagues() {
   if (state.leagueSelectionMode !== "automatic") return state.manualLeagues;
   if (leagueSchedule?.date !== todayIsoLocal()) return [];
@@ -530,7 +556,9 @@ function refreshLeagueSchedule() {
       signal: globalThis.AbortSignal?.timeout?.(20000),
     });
     if (!response.ok) throw new Error("Could not check league schedules");
-    return response.json();
+    const data = await response.json();
+    if (!Array.isArray(data?.games)) throw new Error("Invalid league schedule");
+    return data;
   })).then((results) => {
     if (leagueScheduleRequest?.promise !== promise || date !== todayIsoLocal()) return;
     const previous = leagueSchedule?.date === date ? leagueSchedule.playing : new Set();
@@ -548,6 +576,13 @@ function refreshLeagueSchedule() {
     }
     for (const league of unavailable) if (previous.has(league)) playing.add(league);
     leagueSchedule = { date, playing, unavailable, checkedAt: Date.now() };
+    if (!unavailable.size) {
+      try {
+        localStorage.setItem(leagueScheduleKey, JSON.stringify({ date, midnight: +start, playing: [...playing] }));
+      } catch {
+        // The current tab can still use the in-memory schedule.
+      }
+    }
     if (state.leagueSelectionMode === "automatic") {
       const leagues = selectedScoreboardLeagues();
       const reloadEmpty = state.sport === "live" && !leagues.length && !state.visibleSports.length;
@@ -592,7 +627,7 @@ function wireSportPicker() {
     const schedule = leagueSchedule?.date === todayIsoLocal() ? leagueSchedule : null;
     const today = leagues.filter((league) => schedule?.playing.has(league)).map((league) => SPORT_LABELS[league]);
     $("sportAutoToday").textContent = today.length ? "Today’s tabs · " + today.join(", ")
-      : !schedule ? "Checking today’s league schedules…"
+      : !schedule ? "Loading leagues…"
       : leagues.some((league) => schedule.unavailable.has(league)) ? "Some league schedules are temporarily unavailable."
       : "No games today in your selected leagues.";
     const valid = (automatic ? leagues : checked(choices)).length > 0;
@@ -2657,7 +2692,7 @@ function renderLiveSlate(data, order = null) {
     } else if (state.leagueSelectionMode === "automatic" && !state.visibleSports.length) {
       const current = leagueSchedule?.date === todayIsoLocal() ? leagueSchedule : null;
       empty.hidden = Boolean(current && !state.automaticLeagues.some((league) => current.unavailable.has(league)));
-      empty.textContent = current ? "Some league schedules are temporarily unavailable." : "Checking today’s league schedules…";
+      empty.textContent = current ? "Some league schedules are temporarily unavailable." : "Loading leagues…";
     } else {
       empty.textContent = data.unavailable_sports?.length ? "No games found in the scoreboards currently available."
         : "No games scheduled for your sports in the next " + data.lookahead_days + " days.";
@@ -3267,6 +3302,9 @@ function boot() {
   const initial = initialPreferences(Boolean(accountBar && !accountBar.hidden));
   // A slow account service must not block public scores indefinitely.
   if (waitingForLivePreferences) setTimeout(finishLivePreferencesCheck, 2500);
+  // Older display snapshots omitted the selection mode. Overlap their first
+  // schedule check with account sync until the upgraded preferences arrive.
+  if (restoredAccount && !initial.league_selection_mode) refreshLeagueSchedule();
   applyScoreboardPreferences(initial, true);
   wireTabs();
   wireSportPicker();

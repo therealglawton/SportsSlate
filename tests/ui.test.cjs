@@ -321,6 +321,46 @@ test("reopening college football restores FBS while other views remain unfiltere
   assert.deepEqual(JSON.parse(result), ["true", null, null, "true"]);
 });
 
+test("Automatic restores today’s tabs before account sync and refreshes without blocking scores", async () => {
+  const saved = new Map();
+  const storage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  };
+  const first = loadUi();
+  first.localStorage = storage;
+  await vm.runInContext(`
+    todayIsoLocal = () => "2026-12-14";
+    rememberPreferences("fan", { league_selection_mode: "automatic", automatic_leagues: ["nhl", "nba"] });
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ games: [
+      {sport: "nhl", start: "2026-12-14T12:00:00"}, {sport: "nfl", start: "2026-12-14T12:00:00"}
+    ] }) });
+    refreshLeagueSchedule()
+  `, first);
+
+  const next = loadUi();
+  next.localStorage = storage;
+  const run = code => vm.runInContext(code, next);
+  run(`
+    todayIsoLocal = () => "2026-12-14";
+    const requests = [];
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    globalThis.fetch = () => pending;
+    clearError = clearTableForFullLoad = setScoreStatus = setPollingMode = renderSportTabs = renderLiveSlate = () => {};
+    fetchScoreData = async url => { requests.push(url); return {live: []}; };
+    applyScoreboardPreferences(initialPreferences(true), true);
+  `);
+  await run("loadGames()");
+  assert.equal(run("requests[0]"), "/api/live?date=2026-12-14&sport=nhl");
+  await run(`
+    finish({ok:true, json:async () => ({games:[{sport:"nba",start:"2026-12-14T12:00:00"}]})});
+    refreshLeagueSchedule()
+  `);
+  assert.equal(run("requests.at(-1)"), "/api/live?date=2026-12-14&sport=nba");
+  assert.equal(run('todayIsoLocal = () => "2026-12-15"; restoreLeagueSchedule(); selectedScoreboardLeagues().length'), 0);
+});
+
 test("Automatic uses league-level choices and leaves the Manual settings available on sign-out", async () => {
   const context = loadUi();
   const result = await vm.runInContext(`
