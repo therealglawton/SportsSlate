@@ -22,9 +22,15 @@ def _recover(match, *, intermediate=False):
     return decoded
 
 
+# Some roster feeds lowercase the misdecoded lead byte inside surnames.
+# Require a C1 control so ordinary accented letters remain untouched.
+_LOWERED = re.compile(r"[ãäå](?=[\x80-\x9f])")
+
+
 def repair_text(text):
     if text.isascii():
         return text
+    text = _LOWERED.sub(lambda match: match.group().upper(), text)
     # Intermediate characters in double-encoded text can be control bytes.
     # Only accept them when the next pass recovers a printable character.
     first = _SEQUENCE.sub(lambda match: _recover(match, intermediate=True), text)

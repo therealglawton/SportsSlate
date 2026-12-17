@@ -26,6 +26,11 @@ class FeedTextTests(unittest.TestCase):
         self.assertEqual(data["plays"][0]["text"], "José Ramírez scores — assist by Dončić")
         self.assertEqual(data["box_score"]["players"]["away"][0]["rows"][0]["name"], "Nikola Jokić")
 
+    def test_ncaa_rally_and_roster_spellings_agree(self):
+        for name in ("KriÄ\x8dkoviÄ\x87", "Kriä\x8dkoviä\x87", "Kričković"):
+            self.assertEqual(repair_text("Teodora " + name), "Teodora Kričković")
+        self.assertEqual(repair_text("Määttä · João · Håland"), "Määttä · João · Håland")
+
     def test_valid_text_is_preserved_exactly(self):
         text = "Ángel · João · Łódź · François · 佐藤 · 김 · Саша · Café · Café · 🏐 · O’Neil · É… · Ó— · Ã Â"
         self.assertEqual(repair_text(text), text)
