@@ -499,6 +499,20 @@ class GameDetailsTests(unittest.TestCase):
         self.assertEqual(stats["sets"][2]["team"][0]["away"], "3")
         self.assertEqual(stats["sets"][2]["players"]["away"][0]["rows"][0]["values"], [1, 0, 0])
 
+    def test_volleyball_lookahead_skips_rally_logs_for_completed_matches(self):
+        final = game("123", "post", "2026-12-11T18:00Z")
+        final["competitions"][0]["notes"] = [{"headline": "NCAA Women's Volleyball Championship"}]
+        upcoming = game("456", "pre", "2026-12-18T02:00Z")
+        with (
+            patch.object(espn, "request_scoreboard", return_value={"events": [final, upcoming]}),
+            patch.object(espn, "update_match") as enrich,
+        ):
+            month = espn.fetch_scoreboard("202612", "wvb")
+            self.assertIn(upcoming, month["events"])
+            enrich.assert_not_called()
+            espn.fetch_scoreboard("20261211", "wvb")
+            enrich.assert_called_once_with(final, "20261211")
+
     def test_volleyball_shows_individual_subs_in_rally_order(self):
         from services.volleyball import rally_log
         entries = [

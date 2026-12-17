@@ -63,7 +63,9 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb", *, fbs_only: bool = Fal
         # Group 80 is FBS. Group 99 also includes FCS, D-II and D-III.
         params["groups"] = 80 if fbs_only else 99
     data = request_scoreboard(url, params)
-    if sport == "wvb":
+    # Month queries only supply upcoming games. Fetching every completed
+    # tournament rally log here blocks Favorites and Live Now on past matches.
+    if sport == "wvb" and len(date_espn) == 8:
         for event in data["events"]:
             comp = (event.get("competitions") or [{}])[0]
             state = ((comp.get("status") or {}).get("type") or {}).get("state")
