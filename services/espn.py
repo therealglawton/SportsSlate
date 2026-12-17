@@ -6,6 +6,7 @@ import requests
 from fastapi import HTTPException
 from utils.dates import TZ
 from normalize import matchup_key
+from services.volleyball import update_match
 from services.pregame import is_pregame, read_pregame_odds
 from services.snapshots import Snapshot, scoreboard_ttl, snapshots, validate_scoreboard
 
@@ -60,6 +61,15 @@ def fetch_scoreboard(date_espn: str, sport: str = "cbb", *, fbs_only: bool = Fal
         # Group 80 is FBS. Group 99 also includes FCS, D-II and D-III.
         params["groups"] = 80 if fbs_only else 99
     data = request_scoreboard(url, params)
+    if sport == "wvb":
+        for event in data["events"]:
+            comp = (event.get("competitions") or [{}])[0]
+            state = ((comp.get("status") or {}).get("type") or {}).get("state")
+            if state in ("in", "post") and any(
+                NCAA_VOLLEYBALL_TOURNAMENT.search(note.get("headline") or "")
+                for note in comp.get("notes") or [] if isinstance(note, dict)
+            ):
+                update_match(event, _eastern_kickoff_day(event) or date_espn)
     # ESPN can return the entire bowl season for a single requested date.
     if sport == "cfb" and re.fullmatch(r"\d{8}", date_espn):
         events = [event for event in data["events"] if _eastern_kickoff_day(event) == date_espn]
@@ -420,6 +430,10 @@ def parse_games(
         if volleyball or event_notes:
             game["match_round"] = next(iter(event_notes), "")
         if volleyball:
+            if game["status_state"] == "in":
+                period = game["period"]
+                game["status_detail"] = f"Set {period}" if isinstance(period, int) and period > 0 else "Live"
+                game["clock"] = None
             game["period_scores"] = period_scores(comp)
             game["ncaa_tournament"] = any(
                 NCAA_VOLLEYBALL_TOURNAMENT.search(note) for note in event_notes

@@ -457,11 +457,42 @@ class GameDetailsTests(unittest.TestCase):
                                   "home": {"fouls": 0, "timeouts": 3, "bonus": "Bonus"}})
         self.assertEqual(basketball_situation({"plays": plays[1:]}, "cbb", 2, sides), {})
 
+    def test_tournament_rallies_drive_card_and_details_even_with_reversed_sides(self):
+        from services import volleyball
+        event = game("123", "in", "2026-12-17T23:30Z")
+        comp = event["competitions"][0]
+        comp["notes"] = [{"type": "event", "headline": "NCAA Women's Volleyball Championship - Semifinal"}]
+        for team, name in zip(comp["competitors"], ["Penn State", "Louisville"]):
+            team["team"]["shortDisplayName"] = name
+        schedule = {"games": [{"game": {
+            "gameID": "42", "startTimeEpoch": "1797550200",
+            "away": {"names": {"short": "Louisville"}}, "home": {"names": {"short": "Penn St."}},
+        }}]}
+        payload = {"contestId": 42, "periods": [
+            {"periodNumber": index, "playbyplayStats": [{"plays": [
+                {"playText": "Kill", "visitorScore": away, "homeScore": home}
+                for away, home in scores
+            ]}]}
+            for index, scores in enumerate([[(25, 23), (24, 25), (26, 28)], [(2, 4)]], 1)
+        ]}
+        with (
+            patch.object(espn, "request_scoreboard", return_value={"events": [event]}),
+            patch.object(volleyball, "cache", SnapshotCache()),
+            patch.object(volleyball, "_fetch", side_effect=[schedule, payload]),
+            patch.object(espn, "snapshots", SnapshotCache()),
+        ):
+            card, = slate.get_live_slate(["wvb"], date(2026, 12, 17))["live"]
+            details = game_details.get_game_details("wvb", "123", date(2026, 12, 17))
+        self.assertEqual((card["away_score"], card["home_score"]), (1, 0))
+        self.assertEqual(card["period_scores"], details["game"]["period_scores"])
+        self.assertEqual(card["period_scores"][-1], {"period": 2, "away": 4, "home": 2})
+        self.assertEqual(details["plays"][0]["score_after"], {"away": 4, "home": 2})
+
     def test_volleyball_board_and_overlay_share_live_set_scores(self):
         event = game("123", "in")
         competition = event["competitions"][0]
-        competition["status"].update(period=2)
-        competition["status"]["type"]["shortDetail"] = "2nd Set"
+        competition["status"].update(period=2, clock=0, displayClock="0:00")
+        competition["status"]["type"]["shortDetail"] = "2nd Set - 0:00"
         competition["notes"] = [{"type": "event", "headline": "Championship First Round"}]
         competition["venue"] = {"fullName": "Home Arena"}
         away, home = competition["competitors"]
@@ -476,6 +507,10 @@ class GameDetailsTests(unittest.TestCase):
             card, = slate.get_live_slate(["wvb"], self.day)["live"]
             details = game_details.get_game_details("wvb", "123", self.day)
         self.assertEqual(card["period_scores"], [{"period": 1, "away": 25, "home": 23}, {"period": 2, "away": 0, "home": 2}])
+        self.assertEqual(card["detail"], "Set 2")
+        self.assertEqual(details["game"]["status_detail"], "Set 2")
+        self.assertIsNone(details["game"]["clock"])
+        self.assertIsNone(details["game"]["display_clock"])
         self.assertEqual(details["game"]["period_scores"], card["period_scores"])
         self.assertEqual(details["game"]["match_round"], "Championship First Round")
         self.assertEqual(details["game"]["venue"], "Home Arena")

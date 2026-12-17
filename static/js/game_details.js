@@ -259,7 +259,9 @@ async function refreshGameDetails(force = false) {
         ? keepFootballSituation(data.game, selection.game) : data.game;
       selection.receivedDetails = true;
     }
-    if (Array.isArray(data.plays)) {
+    if (selection.sport === "wvb") {
+      if (selection.game === data.game) selection.plays = data.plays || [];
+    } else if (Array.isArray(data.plays)) {
       selection.plays = data.plays;
       selection.playDrives = data.play_drives;
     }

@@ -218,7 +218,7 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
     game = games[0]
     competition = raw["competitions"][0]
     status_type = (competition.get("status") or {}).get("type") or {}
-    game["display_clock"] = (competition.get("status") or {}).get("displayClock")
+    game["display_clock"] = None if sport == "wvb" else (competition.get("status") or {}).get("displayClock")
     if game["status_state"] == "in" and sport in {"cbb", "nba", "cfb", "nfl"}:
         situation = competition.get("situation") or {}
         timeouts = {side: situation[f"{side}Timeouts"] for side in ("away", "home")
@@ -252,6 +252,7 @@ def get_game_details(sport: GameSport, event_id: str, game_date: date, *, team_i
         "summary_stale": False, "snapshot": snapshot,
     }
     if sport == "wvb":
+        response["plays"] = raw.get("volleyball_plays", [])
         return response
     if sport == "cbb" and is_pregame(status_type):
         game["kp_home_wp"] = get_torvik_home_win_chance(game, game_date.isoformat())
