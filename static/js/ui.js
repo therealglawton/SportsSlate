@@ -2891,10 +2891,50 @@ function slateStatus(data) {
 }
 
 const lastScoreboardSlates = new Map();
-function cacheScoreboard(key, data) {
+const boardWrites = new Map();
+const boardMaxAge = 30 * 60 * 1000;
+const liveBoardMaxAge = 5 * 60 * 1000;
+
+function boardStorageKey(sport) {
+  return scoreboardStorageKey("board_v1_" + sport);
+}
+
+function completeBoard(sport, data) {
+  if (!data || data.snapshot?.stale || data.stale_sports?.length || data.unavailable_sports?.length) return false;
+  if (sport === "live") return Array.isArray(data.live) && Array.isArray(data.upcoming);
+  if (sport === "pga") return Array.isArray(data.leaderboard);
+  return Array.isArray(data.games) && (sport !== "nfl" || Array.isArray(data.weeks));
+}
+
+function restoredScoreboard(sport, key) {
+  const current = lastScoreboardSlates.get(key);
+  if (current) return current;
+  try {
+    const saved = JSON.parse(localStorage.getItem(boardStorageKey(sport)));
+    if (saved?.key !== key || !Number.isFinite(saved.at) || !completeBoard(sport, saved.data)) return null;
+    const age = Date.now() - saved.at;
+    const data = saved.data;
+    const live = sport === "live" || data.event?.status?.state === "in"
+      || data.games?.some(game => game.status_state === "in" || game.state === "in" || game.status === "live");
+    if (age >= 0 && age < (live ? liveBoardMaxAge : boardMaxAge)) return data;
+  } catch { /* An unreadable snapshot falls back to the network. */ }
+  return null;
+}
+
+function cacheScoreboard(sport, key, data) {
   lastScoreboardSlates.delete(key);
   lastScoreboardSlates.set(key, data);
   if (lastScoreboardSlates.size > 24) lastScoreboardSlates.delete(lastScoreboardSlates.keys().next().value);
+
+  // Limit synchronous storage writes while live scores poll every three seconds.
+  const previous = boardWrites.get(sport);
+  const at = Date.now();
+  if (previous?.key === key && at - previous.at < 30000) return;
+  if (!completeBoard(sport, data)) return;
+  boardWrites.set(sport, { key, at });
+  try {
+    localStorage.setItem(boardStorageKey(sport), JSON.stringify({ key, at, data }));
+  } catch { /* Keep the in-memory board if storage is full or disabled. */ }
 }
 
 // Use identical URLs for background and foreground requests, including date and division.
@@ -2966,7 +3006,7 @@ async function prefetchSport() {
     const data = await task.promise;
     if (!task.claimed && !controller.signal.aborted && state.visibleSports.includes(sport)
         && !data.snapshot?.stale && !data.unavailable_sports?.length) {
-      cacheScoreboard(key, data);
+      cacheScoreboard(sport, key, data);
     }
   } catch {
     // A speculative failure must never replace the active scoreboard with an error.
@@ -2983,7 +3023,7 @@ function pausePrefetch() {
 }
 
 const savedSlateKey = scoreboardStorageKey("favoritesSlate");
-const favoritesMaxAge = 5 * 60 * 1000;
+const favoritesMaxAge = liveBoardMaxAge;
 let favoritesSlate = null;
 let favoritesSlateRequest = null;
 
@@ -3002,10 +3042,11 @@ function cachedFavoritesSlate(account, key) {
   if (favoritesSlate?.account === account && favoritesSlate.key === key
       && Date.now() - favoritesSlate.at < favoritesMaxAge) return favoritesSlate.data;
   try {
-    const saved = JSON.parse(sessionStorage.getItem(savedSlateKey));
-    if (saved?.id === account.id && saved.key === key && Date.now() - saved.at < favoritesMaxAge
+    const saved = JSON.parse(localStorage.getItem(savedSlateKey));
+    if (saved?.id === account.id && saved.key === key && Number.isFinite(saved.at) && saved.at <= Date.now()
+        && Date.now() - saved.at < favoritesMaxAge
         && Array.isArray(saved.data?.live) && Array.isArray(saved.data.upcoming) && Array.isArray(saved.data.results)) {
-      favoritesSlate = { account, key, at: saved.at, data: saved.data };
+      favoritesSlate = { account, key, at: saved.at, storedAt: saved.at, data: saved.data };
       return saved.data;
     }
   } catch { /* Storage is optional. */ }
@@ -3014,7 +3055,7 @@ function cachedFavoritesSlate(account, key) {
 
 function clearFavoritesSlate() {
   favoritesSlate = favoritesSlateRequest = null;
-  try { sessionStorage.removeItem(savedSlateKey); } catch { /* Storage is optional. */ }
+  try { localStorage.removeItem(savedSlateKey); } catch { /* Storage is optional. */ }
 }
 
 function warmFavorites() {
@@ -3023,7 +3064,7 @@ function warmFavorites() {
       || document.hidden || globalThis.navigator?.onLine === false || globalThis.navigator?.connection?.saveData) return;
   const body = favoritesScoreboardBody();
   const key = favoritesSlateKey(body);
-  if (cachedFavoritesSlate(account, key)) return;
+  if (cachedFavoritesSlate(account, key) && Date.now() - favoritesSlate.at < 30000) return;
   // Opening Favorites joins this request. Failures are retried on the next tap.
   fetchFavoritesSlate(account, key, body).catch(() => {});
 }
@@ -3045,7 +3086,7 @@ function fetchFavoritesSlate(account, key, body) {
       // Keep one complete slate across page navigation, without writing every live poll.
       if (account?.id && (previous?.key !== key || at - (previous.storedAt ?? 0) >= 30000)) {
         try {
-          sessionStorage.setItem(savedSlateKey, JSON.stringify({ id: account.id, key, at, data }));
+          localStorage.setItem(savedSlateKey, JSON.stringify({ id: account.id, key, at, data }));
           favoritesSlate.storedAt = at;
         } catch { /* Keep using the in-memory copy if the device is full. */ }
       } else {
@@ -3132,11 +3173,23 @@ async function loadGames(yyyymmdd = null, silent = false) {
   }
 
   const cached = isFavorites ? cachedFavoritesSlate(favoritesAccount, favoritesKey)
-    : lastScoreboardSlates.get(viewKey);
-  const restored = !state.hasData && Boolean(cached);
-  if (restored) {
-    clearError();
-    renderSlate(cached, null, false);
+    : state.hasData ? null : restoredScoreboard(sport, viewKey);
+  let restored = false;
+  if (!state.hasData && cached) {
+    try {
+      clearError();
+      renderSlate(cached, null, false);
+      restored = true;
+    } catch {
+      // Incompatible stored data must never prevent a fresh request.
+      if (isFavorites) clearFavoritesSlate();
+      else {
+        lastScoreboardSlates.delete(viewKey);
+        try { localStorage.removeItem(boardStorageKey(sport)); } catch { /* Storage is optional. */ }
+      }
+      state.hasData = false;
+      clearTableForFullLoad();
+    }
   }
   if (!state.hasData) {
     clearError();
@@ -3166,7 +3219,7 @@ async function loadGames(yyyymmdd = null, silent = false) {
 
     renderSlate(data, scrollPosition, background);
     if (!isFavorites && !noLeagues) {
-      cacheScoreboard(viewKey, data);
+      cacheScoreboard(sport, viewKey, data);
     }
   } catch (error) {
     if (request !== state.latestRequest) return;

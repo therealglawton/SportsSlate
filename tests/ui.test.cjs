@@ -1135,7 +1135,7 @@ test("opening a warming tab shares its request, and hidden prefetch is discarded
 test("Favorites warms before the first tap and only restores matching, recent selections", async () => {
   const context = loadUi();
   const storage = new Map();
-  context.sessionStorage = {
+  context.localStorage = {
     getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
     removeItem: key => storage.delete(key),
   };
@@ -1157,9 +1157,9 @@ test("Favorites warms before the first tap and only restores matching, recent se
       const changed = cachedFavoritesSlate(account, key + "changed");
       const restored = cachedFavoritesSlate(account, key).upcoming[0].id;
       favoritesSlate = null;
-      const old = JSON.parse(sessionStorage.getItem(savedSlateKey));
+      const old = JSON.parse(localStorage.getItem(savedSlateKey));
       old.at -= 301000;
-      sessionStorage.setItem(savedSlateKey, JSON.stringify(old));
+      localStorage.setItem(savedSlateKey, JSON.stringify(old));
       const expired = cachedFavoritesSlate(account, key);
       clearFavoritesSlate();
       return JSON.stringify({beforeTap,calls,wrongUser,changed,restored,expired});
@@ -1167,4 +1167,60 @@ test("Favorites warms before the first tap and only restores matching, recent se
   `, context);
   assert.deepEqual(JSON.parse(result), {beforeTap:1,calls:1,wrongUser:null,changed:null,restored:"later",expired:null});
   assert.equal(storage.size, 0);
+});
+
+test("a new app session restores matching boards before refresh, with expiry and filter isolation", async () => {
+  const saved = new Map();
+  function launch() {
+    const context = loadUi();
+    context.localStorage = {
+      getItem: key => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+    };
+    const run = code => vm.runInContext(code, context);
+    run(`
+      todayIsoLocal = () => "2026-12-17";
+      const rendered = [], spinners = [];
+      clearError = clearTableForFullLoad = setPollingMode = restoreScoreboardScroll = () => {};
+      captureScoreboardScroll = () => null;
+      setScoreStatus = (message, loading) => { if (loading) spinners.push(message); };
+      renderLiveSlate = data => rendered.push(data.live[0].id);
+      applySortAndRender = () => rendered.push(state.games[0].event_id);
+      favoriteState.account = { id: "fan" };
+      favoriteState.items = new Map([["nba:1", {sport:"nba",team_id:"1"}]]);
+    `);
+    return run;
+  }
+  const first = launch();
+  await first(`
+    (async () => {
+      fetchScoreData = async () => ({
+        live: [{id:state.sport, sport:"nba"}], upcoming:[], results:[], games:[{event_id:state.sport}]
+      });
+      for (const sport of ["live", "cfb", "favorites"]) {
+        state.sport = sport;
+        await loadGames("20261217");
+      }
+    })()
+  `);
+  const next = launch();
+  next(`
+    fetchScoreData = () => new Promise(() => {});
+    for (const sport of ["live", "cfb", "favorites"]) {
+      state.sport = sport;
+      loadGames("20261217");
+    }
+  `);
+  assert.equal(next("rendered.join()"), "live,cfb,favorites");
+  assert.equal(next("spinners.length"), 0);
+  next('state.sport = "cfb"; state.filters.cfb.division = "all"; loadGames("20261217")');
+  next('state.filters.cfb.division = "fbs"; loadGames("20261218")');
+  assert.equal(next("spinners.length"), 2);
+  const key = next('boardStorageKey("live")');
+  const board = JSON.parse(saved.get(key));
+  board.at -= 301000;
+  saved.set(key, JSON.stringify(board));
+  const expired = launch();
+  expired('fetchScoreData = () => new Promise(() => {}); loadGames()');
+  assert.equal(expired("spinners.length"), 1);
 });
