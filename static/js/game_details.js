@@ -31,13 +31,16 @@ function renderGameDetailsTitle(selection) {
   const { game, sport } = selection;
   const title = $("gameDetailsTitle");
   const matchup = $("gameDetailsMatchup");
-  const showScores = ["in", "post"].includes(game.status_state) && (game.away_score != null || game.home_score != null);
+  const liveSet = sport === "wvb" && game.status_state === "in";
+  const points = liveSet && game.period_scores?.find(set => set.period === game.period);
+  const showScores = liveSet || (["in", "post"].includes(game.status_state) &&
+    (game.away_score != null || game.home_score != null));
   matchup.classList.toggle("has-team-scores", showScores);
   for (const [side, id] of [["away", "gameDetailsAwayScore"], ["home", "gameDetailsHomeScore"]]) {
     const score = $(id);
     score.hidden = !showScores;
     if (showScores) {
-      const value = String(game[side + "_score"] ?? "—");
+      const value = String((liveSet ? points?.[side] : game[side + "_score"]) ?? "—");
       if (score.textContent !== value) score.textContent = value;
       score.setAttribute("aria-label", gameTeamName(game, side) + " score " + value);
     }
@@ -740,10 +743,11 @@ function renderGameDetailsPanels(selection) {
       : section === "stats" ? !showStatsTab : !showPlays;
     button.setAttribute("aria-pressed", String(!button.hidden && section === panel));
   }
+  const showScores = hasLineScore && (showStats || (selection.sport === "wvb" && showPlays));
+  $("gameDetailsScore").hidden = !showScores;
+  if (showScores) renderGamePeriodScores(selection);
   if (!showStats) return;
 
-  $("gameDetailsScore").hidden = !hasLineScore;
-  if (hasLineScore) renderGamePeriodScores(selection);
   const showTeamStats = hasBoxStats && selection.statsView === "team";
   $("gameDetailsTeamPanel").hidden = !showTeamStats;
   $("gameDetailsPlayerPanel").hidden = !hasBoxStats || showTeamStats;

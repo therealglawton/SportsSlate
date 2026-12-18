@@ -1234,3 +1234,31 @@ test("a new app session restores matching boards before refresh, with expiry and
   expired('fetchScoreData = () => new Promise(() => {}); loadGames()');
   assert.equal(expired("spinners.length"), 1);
 });
+
+test("volleyball Plays shows set history and live points while finals show sets won", () => {
+  const nodes = {};
+  const $ = id => nodes[id] ??= {
+    dataset: {}, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [],
+  };
+  const context = vm.createContext({ $, URLSearchParams, rankedTeamName: () => "" });
+  vm.runInContext(gameDetails, context);
+  const game = { status_state: "in", period: 2, away_score: 0, home_score: 1,
+    period_scores: [{ period: 1, away: 21, home: 25 }, { period: 2, away: 20, home: 22 }] };
+  const selection = { game, sport: "wvb", plays: [{}], section: "plays" };
+  let rendered;
+  context.renderGamePeriodScores = item => { rendered = item.game.period_scores; };
+  context.renderGameDetailsPanels(selection);
+  assert.equal($("gameDetailsScore").hidden, false);
+  assert.equal($("gameDetailsStatsPanel").hidden, true);
+  assert.equal(rendered, game.period_scores);
+  function scores() {
+    context.renderGameDetailsTitle(selection);
+    return [$("gameDetailsAwayScore").textContent, $("gameDetailsHomeScore").textContent];
+  }
+  assert.deepEqual(scores(), ["20", "22"]);
+  game.period = 3;
+  assert.deepEqual(scores(), ["—", "—"]);
+  game.status_state = "post";
+  game.home_score = 3;
+  assert.deepEqual(scores(), ["0", "3"]);
+});
