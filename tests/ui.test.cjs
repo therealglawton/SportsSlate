@@ -1322,3 +1322,31 @@ test("CBB Top 25 ignores Thrill and restores the threshold when switching back",
   assert.equal(thrill.disabled, false);
   assert.equal(run("shown.length === 1 && shown[0].kp_thrill === 90"), true);
 });
+
+test("CBB score refresh leaves the open conference picker untouched", () => {
+  const context = loadUi();
+  let writes = 0, selection = "";
+  const menu = {
+    options: [], selectedOptions: [],
+    set innerHTML(_) { writes++; this.options = []; },
+    appendChild(option) { writes++; this.options.push(option); },
+    get value() { return selection; },
+    set value(value) { writes++; selection = value; },
+  };
+  context.document.getElementById = id => id === "confFilter" ? menu : null;
+  context.Option = function(text, value) { this.text = text; this.value = value; };
+  const run = code => vm.runInContext(code, context);
+  run(`
+    state.sport = "cbb";
+    state.filters.cbb.confChoice = "conf:21";
+    state.games = [{ home_conf: { id: "21", short: "Pac-12" } }];
+    buildConferenceOptions();
+  `);
+  assert.equal(selection, "conf:21");
+  writes = 0;
+  run("state.games[0].home_score = 42; buildConferenceOptions(); buildConferenceOptions()");
+  assert.equal(writes, 0);
+  run('state.games.push({ away_conf: { id: "2", short: "ACC" } }); buildConferenceOptions()');
+  assert.ok(menu.options.some(option => option.text === "ACC"));
+  assert.equal(selection, "conf:21");
+});

@@ -2235,43 +2235,38 @@ function buildConferenceOptions() {
     .map(([id, label]) => ({ id, label }))
     .sort((a, b) => a.label.localeCompare(b.label));
 
-  // Build options
-  sel.innerHTML = "";
-  sel.appendChild(new Option("Top 25", "top25"));
-  sel.appendChild(new Option("All games", ""));
-
-  // Only include hi/mid if there are any games in those buckets today
-  const hasHi = state.games.some(gameIsHighMajor);
-  const hasMid = state.games.some(gameIsMidMajor);
-
-  if (hasHi) sel.appendChild(new Option("High Major", "hi"));
-  if (hasMid) sel.appendChild(new Option("Mid Major", "mid"));
-
-  // Conferences that have games today
+  const choices = [["Top 25", "top25"], ["All games", ""]];
+  if (state.games.some(gameIsHighMajor)) choices.push(["High Major", "hi"]);
+  if (state.games.some(gameIsMidMajor)) choices.push(["Mid Major", "mid"]);
   if (confs.length) {
-    const sep = new Option("──────────", "__sep__");
-    sep.disabled = true;
-    sel.appendChild(sep);
-
-    for (const c of confs) {
-      sel.appendChild(new Option(c.label, `conf:${c.id}`));
-    }
+    choices.push(["──────────", "__sep__"]);
+    for (const c of confs) choices.push([c.label, `conf:${c.id}`]);
   }
 
   // Keep a saved filter selectable when that conference has no games on this date.
-  const allowedValues = new Set(Array.from(sel.options).map((o) => o.value));
-  if (preferenceSync && prev && !allowedValues.has(prev)) {
-    const label = previousLabel || { hi: "High Major", mid: "Mid Major" }[prev] || "Saved conference";
-    sel.appendChild(new Option(label, prev));
-    sel.value = prev;
-    return;
+  if (prev && !choices.some(([, value]) => value === prev)) {
+    if (preferenceSync) {
+      const label = previousLabel || { hi: "High Major", mid: "Mid Major" }[prev] || "Saved conference";
+      choices.push([label, prev]);
+    } else {
+      filters.confChoice = "";
+    }
   }
-  if (prev && allowedValues.has(prev)) {
-    sel.value = prev;
-  } else {
-    sel.value = "";
-    filters.confChoice = "";
+
+  // Replacing options or reassigning the value resets the open iOS picker.
+  const unchanged = sel.options.length === choices.length && choices.every(([label, value], i) => {
+    const option = sel.options[i];
+    return option.value === value && option.text === label;
+  });
+  if (!unchanged) {
+    sel.innerHTML = "";
+    for (const [label, value] of choices) {
+      const option = new Option(label, value);
+      option.disabled = value === "__sep__";
+      sel.appendChild(option);
+    }
   }
+  if (sel.value !== filters.confChoice) sel.value = filters.confChoice;
 }
 
 // =====================================================
