@@ -1,6 +1,8 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import date as Date, datetime
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query
 from fastapi.responses import RedirectResponse, HTMLResponse, FileResponse
@@ -27,7 +29,34 @@ from services.slate import SPORTS, FavoritesWindow, Sport, get_day_slate, get_fa
 from services.team_search import search_teams
 from services.torvik import get_team_comparison
 
-app = FastAPI()
+def refresh_playoff_visibility():
+    try:
+        app.state.playoff_active = bool(current_bracket())
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        # Keep the last successful result during a temporary feed outage.
+        pass
+
+
+async def watch_playoff_visibility():
+    while True:
+        await asyncio.sleep(300)
+        await asyncio.to_thread(refresh_playoff_visibility)
+
+
+@asynccontextmanager
+async def lifespan(application):
+    # Warm once before serving traffic. Scoreboard requests never wait for ESPN.
+    await asyncio.to_thread(refresh_playoff_visibility)
+    watcher = asyncio.create_task(watch_playoff_visibility())
+    try:
+        yield
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan)
+app.state.playoff_active = False
 ACCOUNTS_ENABLED = configure_accounts(app)
 
 # Version management (read once at startup)
@@ -124,6 +153,8 @@ def busy_saturday():
 
 def render_scoreboard(*, demo: bool = False) -> HTMLResponse:
     html_content = UI_PATH.read_text(encoding="utf-8")
+    if app.state.playoff_active:
+        html_content = html_content.replace('id="cfpLink" hidden', 'id="cfpLink"')
     # Inject version into asset URLs and meta tag for cache busting
     # Use regex to handle existing version numbers in script tags
     # Replace CSS href
@@ -309,5 +340,5 @@ def playoff_bracket(request: Request, availability: bool = False):
     if availability:
         return {"active": bool(bracket)}
     if not bracket:
-        return RedirectResponse("/?sport=cfb")
-    return TEMPLATES.TemplateResponse(request=request, name="cfp.html", context={"bracket": bracket})
+        return RedirectResponse("/ui?sport=cfb")
+    return TEMPLATES.TemplateResponse(request=request, name="cfp.html", context={"bracket": bracket, "version": APP_VERSION})

@@ -442,7 +442,6 @@ function setSport(sport, date = "", { allowHidden = false } = {}) {
   const confFilterEl = $("confFilter");
   if (confFilterEl) confFilterEl.disabled = !(sport === "cbb" || sport === "cfb");
 
-  updatePlayoffLink(sport);
   const cfbDivision = $("cfbDivision");
   if (sport === "cfb" && !preferenceSync) state.filters.cfb.division = "fbs";
   if (cfbDivision) {
@@ -3428,21 +3427,6 @@ function boot() {
     const nflGameDate = initialSport === "nfl" && params.get("sport") === "nfl" ? params.get("date") || "" : "";
     setSport(initialSport, /^\d{4}-\d{2}-\d{2}$/.test(nflGameDate) ? nflGameDate : "");
     openScheduleGame(params);
-  }
-}
-
-
-async function updatePlayoffLink(sport) {
-  const link = $("cfpLink");
-  if (!link) return;
-  link.hidden = true;
-  if (sport !== "cfb") return;
-  try {
-    const response = await fetch("/cfb/bracket?availability=true");
-    const data = await response.json();
-    link.hidden = state.sport !== "cfb" || !data.active;
-  } catch {
-    // The scoreboard remains usable when postseason data is unavailable.
   }
 }
 

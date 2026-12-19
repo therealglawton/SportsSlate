@@ -652,7 +652,9 @@ html.cfb #thrillGroup {
   display: none !important;
 }
 
-#cfpLink:not([hidden]) {
+#cfpLink { display: none; }
+
+html.cfb #cfpLink:not([hidden]) {
   display: grid;
   place-items: center;
   box-sizing: border-box;

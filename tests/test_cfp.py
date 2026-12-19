@@ -26,3 +26,15 @@ class PlayoffTests(TestCase):
         self.assertIsNone(build_bracket(games, date(2026, 1, 20)))
         games[-1]["status"]["type"]["state"] = "in"
         self.assertTrue(build_bracket(games, date(2026, 1, 20)))
+
+    def test_scoreboard_uses_cached_visibility_without_fetching(self):
+        from unittest.mock import patch
+        from app import app, render_scoreboard
+
+        with patch("app.current_bracket") as feed:
+            for active in (True, False):
+                with patch.object(app.state, "playoff_active", active):
+                    html = render_scoreboard().body
+                    self.assertIn(b'id="cfpLink"', html)
+                    self.assertEqual(b'id="cfpLink" hidden' in html, not active)
+            feed.assert_not_called()
