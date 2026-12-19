@@ -671,6 +671,12 @@ html.cfb #cfpLink:not([hidden]) {
   background: var(--rowHover);
 }
 
+#minThrill:disabled {
+  color: var(--muted);
+  -webkit-text-fill-color: var(--muted);
+  background-color: var(--row);
+}
+
 #cfbDivision {
   height: 32px;
   padding: 4px 8px;

@@ -227,7 +227,7 @@ function applyScoreboardPreferences(preferences, initial = false) {
   state.liveMajorOnly = majorOnly;
   state.filters = { cbb, cfb };
   if ($("liveMajorOnly")) $("liveMajorOnly").checked = majorOnly;
-  if ($("minThrill")) $("minThrill").value = String(cbb.minThrill);
+  syncThrillControl();
   if ($("cfbDivision")) $("cfbDivision").value = cfb.division;
 
   if (initial) return;
@@ -441,11 +441,7 @@ function setSport(sport, date = "", { allowHidden = false, bracketDivision = nul
   }
 
   // Control availability by sport
-  const minThrillEl = $("minThrill");
-  if (minThrillEl) {
-    minThrillEl.disabled = !thrillFilterEnabled();
-    minThrillEl.value = String(state.filters.cbb.minThrill);
-  }
+  syncThrillControl();
 
   const confFilterEl = $("confFilter");
   if (confFilterEl) confFilterEl.disabled = !(sport === "cbb" || sport === "cfb");
@@ -2276,6 +2272,17 @@ function thrillFilterEnabled() {
   return state.sport === "cbb" && state.predictionsAvailable && state.filters.cbb.confChoice !== "top25";
 }
 
+function syncThrillControl() {
+  const control = $("minThrill");
+  if (!control) return;
+  const enabled = thrillFilterEnabled();
+  // Show the effective threshold without overwriting the saved preference.
+  const { confChoice, minThrill } = state.filters.cbb;
+  const value = confChoice === "top25" ? "0" : String(minThrill);
+  if (control.value !== value) control.value = value;
+  if (control.disabled !== !enabled) control.disabled = !enabled;
+}
+
 function applyFilters(games) {
   const filters = state.filters[state.sport];
   if (!filters) return games;
@@ -2337,7 +2344,7 @@ function sortNflWeekGames(games, currentWeek) {
 }
 
 function applySortAndRender() {
-  if ($("minThrill")) $("minThrill").disabled = !thrillFilterEnabled();
+  syncThrillControl();
   setHeaderLabels();
   const filtered = applyFilters(state.games);
   updateCountLine(filtered.length, state.games.length);

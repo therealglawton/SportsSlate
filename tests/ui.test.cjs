@@ -1317,9 +1317,12 @@ test("CBB Top 25 ignores Thrill and restores the threshold when switching back",
   assert.equal(menu.options[0].text, "Top 25");
   assert.equal(menu.value, "top25");
   assert.equal(thrill.disabled, true);
+  assert.equal(thrill.value, "0");
+  assert.equal(run("state.filters.cbb.minThrill"), 70);
   assert.equal(run("shown.length === 2 && shown.includes(state.games[0]) && shown.includes(state.games[1])"), true);
   run('state.filters.cbb.confChoice = ""; applySortAndRender()');
   assert.equal(thrill.disabled, false);
+  assert.equal(thrill.value, "70");
   assert.equal(run("shown.length === 1 && shown[0].kp_thrill === 90"), true);
 });
 
