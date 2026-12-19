@@ -37,7 +37,7 @@ def build_bracket(events, today):
     # Pair 8/9 with 1, 5/12 with 4, 7/10 with 2 and 6/11 with 3.
     # Use actual participants once known, so upsets preserve their paths.
     paths = {}
-    for index, games in enumerate(rounds):
+    for games in rounds:
         for game in games:
             teams = game["teams"]
             slot = next((paths[t["id"]] for t in teams if t.get("id") in paths), None)
@@ -45,8 +45,9 @@ def build_bracket(events, today):
                 rank = min((t.get("curatedRank", {}).get("current", 99) for t in teams), default=99)
                 slot = {8: 0, 5: 1, 7: 2, 6: 3, 1: 0, 4: 1, 2: 2, 3: 3}.get(rank, 9)
             game["slot"] = slot
+            # ESPN reuses negative IDs for TBD opponents across unrelated games.
             for team in teams:
-                if team.get("id") and team["id"] != "0":
+                if str(team.get("id", "")).isdigit() and int(team["id"]) > 0:
                     paths[team["id"]] = slot
         games.sort(key=lambda g: g["slot"])
     return list(zip(ROUNDS, rounds))
