@@ -379,7 +379,15 @@ function renderSportTabs() {
   }
 }
 
-function setSport(sport, date = "", { allowHidden = false } = {}) {
+const bracketDivisionKey = scoreboardStorageKey("bracketDivision");
+
+function takeBracketDivision() {
+  const division = sessionStorage.getItem(bracketDivisionKey);
+  sessionStorage.removeItem(bracketDivisionKey);
+  return division === "all" || division === "fbs" ? division : null;
+}
+
+function setSport(sport, date = "", { allowHidden = false, bracketDivision = null } = {}) {
   if (sport === "favorites" && !favoriteState.account) sport = "live";
   if (sport !== "live" && sport !== "favorites" && !allowHidden && !state.visibleSports.includes(sport)) sport = state.visibleSports[0] ?? "live";
   state.sport = sport;
@@ -443,7 +451,11 @@ function setSport(sport, date = "", { allowHidden = false } = {}) {
   if (confFilterEl) confFilterEl.disabled = !(sport === "cbb" || sport === "cfb");
 
   const cfbDivision = $("cfbDivision");
-  if (sport === "cfb" && !preferenceSync) state.filters.cfb.division = "fbs";
+  if (sport === "cfb") {
+    // Restore the selection before the first score request, even while account sync is pending.
+    if (bracketDivision) state.filters.cfb.division = bracketDivision;
+    else if (!preferenceSync && !restoredAccount) state.filters.cfb.division = "fbs";
+  }
   if (cfbDivision) {
     cfbDivision.hidden = sport !== "cfb";
     cfbDivision.value = state.filters.cfb.division;
@@ -2357,6 +2369,12 @@ function wireSorting() {
 }
 
 function wireFilters() {
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) sessionStorage.removeItem(bracketDivisionKey);
+  });
+  $("cfpLink")?.addEventListener("click", () => {
+    sessionStorage.setItem(bracketDivisionKey, state.filters.cfb.division);
+  });
   $("cfbDivision")?.addEventListener("change", (event) => {
     state.filters.cfb.division = event.target.value;
     saveScoreboardPreferences({ cfb_division: state.filters.cfb.division });
@@ -3419,13 +3437,14 @@ function boot() {
   }
 
   const params = new URLSearchParams(window.location.search);
+  const bracketDivision = takeBracketDivision();
   if (params.get("sport") === "cfb") initialSport = "cfb";
   if (params.get("sport") === "pga" && !params.has("game")) {
     const date = params.get("date") || "";
     setSport("pga", /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "", { allowHidden: true });
   } else {
     const nflGameDate = initialSport === "nfl" && params.get("sport") === "nfl" ? params.get("date") || "" : "";
-    setSport(initialSport, /^\d{4}-\d{2}-\d{2}$/.test(nflGameDate) ? nflGameDate : "");
+    setSport(initialSport, /^\d{4}-\d{2}-\d{2}$/.test(nflGameDate) ? nflGameDate : "", { bracketDivision });
     openScheduleGame(params);
   }
 }

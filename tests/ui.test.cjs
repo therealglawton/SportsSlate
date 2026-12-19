@@ -1262,3 +1262,34 @@ test("volleyball Plays shows set history and live points while finals show sets 
   game.home_score = 3;
   assert.deepEqual(scores(), ["0", "3"]);
 });
+
+test("returning from the playoff bracket preserves both divisions on the first request", () => {
+  for (const division of ["all", "fbs"]) {
+    const context = loadUi();
+    const saved = new Map();
+    context.sessionStorage = {
+      getItem: key => saved.get(key),
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: key => saved.delete(key),
+    };
+    let click;
+    const select = { addEventListener() {} };
+    const link = { addEventListener: (_, fn) => { click = fn; } };
+    context.document.getElementById = id => ({ cfpLink: link, cfbDivision: select })[id];
+    context.division = division;
+    context.window = { addEventListener() {} };
+    const run = code => vm.runInContext(code, context);
+    run("wireFilters(); state.filters.cfb.division = division");
+    click();
+    run(`
+      state.filters.cfb.division = division === "all" ? "fbs" : "all";
+      buildConferenceOptions = () => {};
+      let requested;
+      loadGames = () => { requested = state.filters.cfb.division; };
+      setSport("cfb", "", { bracketDivision: takeBracketDivision() });
+    `);
+    assert.equal(select.value, division);
+    assert.equal(run("requested"), division);
+    assert.equal(run("takeBracketDivision()"), null);
+  }
+});
