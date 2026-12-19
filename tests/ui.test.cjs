@@ -1293,3 +1293,32 @@ test("returning from the playoff bracket preserves both divisions on the first r
     assert.equal(run("takeBracketDivision()"), null);
   }
 });
+
+test("CBB Top 25 ignores Thrill and restores the threshold when switching back", () => {
+  const context = loadUi();
+  const thrill = {};
+  const menu = { selectedOptions: [], options: [], appendChild(option) { this.options.push(option); } };
+  context.document.getElementById = id => ({ minThrill: thrill, confFilter: menu })[id];
+  context.Option = function(text, value) { this.text = text; this.value = value; };
+  const run = code => vm.runInContext(code, context);
+  run(`
+    state.sport = "cbb";
+    state.predictionsAvailable = true;
+    state.filters.cbb = { minThrill: 70, confChoice: "top25" };
+    state.games = [{ home_rank: 25, kp_thrill: 40 }, { away_rank: 1 },
+                   { home_rank: 26, away_rank: 0, kp_thrill: 90 }];
+    setHeaderLabels = updateCountLine = () => {};
+    sortGames = games => games;
+    let shown;
+    renderCards = games => { shown = games; };
+    buildConferenceOptions();
+    applySortAndRender();
+  `);
+  assert.equal(menu.options[0].text, "Top 25");
+  assert.equal(menu.value, "top25");
+  assert.equal(thrill.disabled, true);
+  assert.equal(run("shown.length === 2 && shown.includes(state.games[0]) && shown.includes(state.games[1])"), true);
+  run('state.filters.cbb.confChoice = ""; applySortAndRender()');
+  assert.equal(thrill.disabled, false);
+  assert.equal(run("shown.length === 1 && shown[0].kp_thrill === 90"), true);
+});

@@ -303,6 +303,7 @@ class AccountTests(unittest.TestCase):
             football = {"cfb_division": "all", "cfb_conference": "p4:bigten"}
             basketball = {"cbb_min_thrill": 60, "cbb_conference": "conf:7", "game_card_view": "expanded"}
             self.assertEqual(second_browser.patch("/preferences", headers=origin, json=football).status_code, 200)
+            self.assertEqual(self.client.patch("/preferences", headers=origin, json={"cbb_conference": "top25"}).status_code, 200)
             self.assertEqual(self.client.patch("/preferences", headers=origin, json=basketball).status_code, 200)
             automatic = {"league_selection_mode": "automatic", "automatic_leagues": ["cbb", "nhl"]}
             self.assertEqual(self.client.patch("/preferences", headers=origin, json=automatic).status_code, 200)

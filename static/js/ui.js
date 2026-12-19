@@ -443,7 +443,7 @@ function setSport(sport, date = "", { allowHidden = false, bracketDivision = nul
   // Control availability by sport
   const minThrillEl = $("minThrill");
   if (minThrillEl) {
-    minThrillEl.disabled = !isCbb || !state.predictionsAvailable;
+    minThrillEl.disabled = !thrillFilterEnabled();
     minThrillEl.value = String(state.filters.cbb.minThrill);
   }
 
@@ -2237,6 +2237,7 @@ function buildConferenceOptions() {
 
   // Build options
   sel.innerHTML = "";
+  sel.appendChild(new Option("Top 25", "top25"));
   sel.appendChild(new Option("All games", ""));
 
   // Only include hi/mid if there are any games in those buckets today
@@ -2276,11 +2277,18 @@ function buildConferenceOptions() {
 // =====================================================
 // Filtering
 // =====================================================
+function thrillFilterEnabled() {
+  return state.sport === "cbb" && state.predictionsAvailable && state.filters.cbb.confChoice !== "top25";
+}
+
 function applyFilters(games) {
   const filters = state.filters[state.sport];
   if (!filters) return games;
-  const minT = state.predictionsAvailable ? (filters.minThrill || 0) : 0;
+  const minT = thrillFilterEnabled() ? (filters.minThrill || 0) : 0;
   const confChoice = filters.confChoice;
+  if (confChoice === "top25") {
+    return games.filter(g => isTop25Rank(g.home_rank) || isTop25Rank(g.away_rank));
+  }
 
   return games.filter((g) => {
     if (minT > 0) {
@@ -2334,6 +2342,7 @@ function sortNflWeekGames(games, currentWeek) {
 }
 
 function applySortAndRender() {
+  if ($("minThrill")) $("minThrill").disabled = !thrillFilterEnabled();
   setHeaderLabels();
   const filtered = applyFilters(state.games);
   updateCountLine(filtered.length, state.games.length);
@@ -3304,7 +3313,6 @@ async function loadGames(yyyymmdd = null, silent = false) {
         state.games = games;
       }
       state.predictionsAvailable = sport === "cbb" && data.predictions_available !== false;
-      if ($("minThrill")) $("minThrill").disabled = !state.predictionsAvailable;
       if (sport === "cbb" || sport === "cfb") buildConferenceOptions();
       applySortAndRender();
       if (data.mode === "future") pollMode = "off";

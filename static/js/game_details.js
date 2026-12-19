@@ -314,9 +314,13 @@ function gamePeriodLabel(sport, period, statusDetail = "") {
   return period === regulation + 1 ? "OT" : (period - regulation) + "OT";
 }
 
+function isTop25Rank(rank) {
+  return Number.isInteger(rank) && rank >= 1 && rank <= 25;
+}
+
 function rankedTeamName(game, side, name = game[side]) {
   const rank = game[side + "_rank"];
-  return name && Number.isInteger(rank) && rank >= 1 && rank <= 25 ? `#${rank} ${name}` : name;
+  return name && isTop25Rank(rank) ? `#${rank} ${name}` : name;
 }
 
 function gameTeamName(game, side) {
