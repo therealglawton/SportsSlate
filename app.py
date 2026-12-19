@@ -12,6 +12,7 @@ import re
 import requests
 from fastapi.exception_handlers import http_exception_handler
 from fastapi import Request
+from services.cfp import current_bracket
 from services.profile_limits import ProfileRateLimited
 from routers.accounts import configure_accounts
 from routers.explore import TEMPLATES, create_explore_router
@@ -297,3 +298,16 @@ def mlb_games(date: str):
 def pga_leaderboard(date: str | None = Query(default=None), limit: int = Query(default=0, ge=0, le=500)):
     # limit=0 means no limit (display full field)
     return get_pga_leaderboard(date_yyyymmdd=date, limit=limit)
+
+
+@app.get("/cfb/bracket")
+def playoff_bracket(request: Request, availability: bool = False):
+    try:
+        bracket = current_bracket()
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(503, "Playoff schedule temporarily unavailable") from exc
+    if availability:
+        return {"active": bool(bracket)}
+    if not bracket:
+        return RedirectResponse("/?sport=cfb")
+    return TEMPLATES.TemplateResponse(request=request, name="cfp.html", context={"bracket": bracket})
