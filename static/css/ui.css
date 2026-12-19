@@ -652,6 +652,23 @@ html.cfb #thrillGroup {
   display: none !important;
 }
 
+#cfpLink:not([hidden]) {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+#cfpLink:hover, #cfpLink:active {
+  background: var(--rowHover);
+}
+
 #cfbDivision {
   height: 32px;
   padding: 4px 8px;
