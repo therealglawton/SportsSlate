@@ -648,6 +648,7 @@ html.wvb #clearFilters,
 html.favorites-now #thrillGroup,
 html.favorites-now #confGroup,
 html.favorites-now #clearFilters,
+#thrillGroup[hidden],
 html.cfb #thrillGroup {
   display: none !important;
 }

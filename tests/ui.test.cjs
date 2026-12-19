@@ -1296,9 +1296,9 @@ test("returning from the playoff bracket preserves both divisions on the first r
 
 test("CBB Top 25 ignores Thrill and restores the threshold when switching back", () => {
   const context = loadUi();
-  const thrill = {};
+  const thrill = {}, thrillGroup = { hidden: false };
   const menu = { selectedOptions: [], options: [], appendChild(option) { this.options.push(option); } };
-  context.document.getElementById = id => ({ minThrill: thrill, confFilter: menu })[id];
+  context.document.getElementById = id => ({ minThrill: thrill, thrillGroup, confFilter: menu })[id];
   context.Option = function(text, value) { this.text = text; this.value = value; };
   const run = code => vm.runInContext(code, context);
   run(`
@@ -1317,9 +1317,13 @@ test("CBB Top 25 ignores Thrill and restores the threshold when switching back",
   assert.equal(menu.options[0].text, "Top 25");
   assert.equal(menu.value, "top25");
   assert.equal(thrill.disabled, true);
+  assert.equal(thrillGroup.hidden, true);
+  assert.equal(run("state.filters.cbb.minThrill"), 70);
   assert.equal(run("shown.length === 2 && shown.includes(state.games[0]) && shown.includes(state.games[1])"), true);
   run('state.filters.cbb.confChoice = ""; applySortAndRender()');
+  assert.equal(thrillGroup.hidden, false);
   assert.equal(thrill.disabled, false);
+  assert.equal(thrill.value, "70");
   assert.equal(run("shown.length === 1 && shown[0].kp_thrill === 90"), true);
 });
 
